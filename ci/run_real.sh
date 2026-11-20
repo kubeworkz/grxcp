@@ -982,10 +982,13 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   # slower here, at every shape, because they trade warps for arithmetic
   # density on a device that has warps to spare.
   #
-  # Run for its correctness assertions, which cover all six tilings; its cycle
-  # numbers are recorded in the roadmap rather than gated. One new perf
-  # baseline at a time, and this bench's numbers are a comparison between
-  # kernels rather than a level to hold.
+  # Run for its correctness assertions, which cover all six tilings, and for
+  # the relation the perf gate now checks: no 4x2 or 4x4 tile may beat the 2x2
+  # tile at any swept shape, and every recorded row must agree with the
+  # reference. The bench still has no baseline -- its cycles are a comparison
+  # between kernels, recorded in the roadmap, not a level to hold -- but its
+  # document is required: the gate fails if this run does not write
+  # perf_attn_tiles.json.
   $CXX $CXXFLAGS -c "$ROOT/tests/bench/attn_gemm_tiles.cpp" \
     -o "$BUILD/attn_gemm_tiles.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/attn_gemm_tiles.o" $LIBS \
