@@ -311,7 +311,7 @@ again. Each build's cublasGetVersion_v2 reports the major in its own soname —
 surface.
 
 The exports are the classic cuBLAS entry points: those grxBLAS can answer
-forward, and the rest exist to refuse by name. The forwarded ones:
+forward, and a few the shim answers itself. The forwarded ones:
 
 | cuBLAS export | grxBLAS call |
 |---|---|
@@ -335,11 +335,12 @@ real data. The two status enums are not numerically equal — grxBLAS
 ALLOC_FAILED is 2 where cuBLAS is 3 — so the shim translates rather than
 casts. It links libgrxblas.so, which links libgrxrt.
 
-The refusers are the rest of that surface: cublasSetPointerMode accepts HOST
-and returns NOT_SUPPORTED for DEVICE because grxBLAS reads scalars from host
-memory, and cublasSetWorkspace_v2 is NOT_SUPPORTED. libcublasLt is not shipped
-at all — the Lt surface belongs with Z-C, if it is built, and an absent soname
-fails at load naming the library, which is the honest failure.
+The rest is answered in the shim, and it is uneven rather than an absence:
+cublasSetPointerMode takes HOST and returns NOT_SUPPORTED for DEVICE, because
+grxBLAS reads scalars from host memory, and cublasSetWorkspace_v2 only
+refuses. libcublasLt is not shipped at all — the Lt surface belongs with Z-C,
+if it is built, and an absent soname fails at load naming the library, which
+is the honest failure.
 
 The surface is a checked-in symbol list, compared exactly against the
 library's dynamic symbols, so a symbol cannot be added or dropped without the
@@ -359,12 +360,11 @@ grxStream_t, and there is no cudart here to have made the cudaStream_t one
 holds; the runtime surface a port uses is `grx_cuda_compat.h`, which renames at
 compile time. Nothing in the tree declares the cublas names, so Z-B ships a
 cublas_v2.h of its own for the include path: the cuBLAS types and enumerators,
-and a prototype for every symbol the library defines — the ones in the table
-above and the ones that only refuse — so a call to anything else fails at
-link, naming it. The alternative, the port bringing NVIDIA's header, puts the
-toolkit back in a build that has none and declares calls this shim does not
-export. Z-B therefore serves a source port that keeps its cublas calls and
-links this library, not a binary drop-in — that is Z-C's job.
+and a prototype for every symbol the library defines, so a call to anything
+else fails at link, naming it. The alternative, the port bringing NVIDIA's
+header, puts the toolkit back in a build that has none and declares calls this
+shim does not export. Z-B therefore serves a source port that keeps its cublas
+calls and links this library, not a binary drop-in — that is Z-C's job.
 
 ---
 
