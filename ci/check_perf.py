@@ -140,9 +140,10 @@ def compare(name, measured, baseline):
     """Returns (verdict, lines).
 
     Verdict is 'ok', 'moved', 'structure' or 'device'. 'device' means the
-    comparison was refused because the numbers belong to another machine; the
-    caller fails the gate on it, since nothing was verified, and must not
-    report it as either a pass or a moved cycle count.
+    comparison was refused because the numbers belong to another machine or
+    another bench configuration; the caller fails the gate on it, since nothing
+    was verified, and must not report it as either a pass or a moved cycle
+    count.
     """
     lines = []
 
