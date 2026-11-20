@@ -1012,11 +1012,11 @@ echo "==> PERF BASELINE GATE: measured cycles against ci/perf/baselines/"
 # A red gate is not an invitation to regenerate. Root-cause it, or regenerate
 # as a reviewed step so the baseline diff travels with the code that moved it.
 #
-# DEFERRED, alone among the gates here. Every other step exits on the spot,
-# and this one does not: a moved cycle count must not hide a CORRECTNESS
-# regression in the gates below it. It is recorded and re-raised at the end of
-# the script, so the run still fails and the contributor still sees everything
-# that is wrong in one pass rather than one gate per run.
+# DEFERRED, for the reason the phase 3 gate above is. Every other step exits
+# on the spot, and this one does not: a moved cycle count must not hide a
+# CORRECTNESS regression in the gates below it. It is recorded and re-raised at
+# the end of the script, so the run still fails and the contributor still sees
+# everything that is wrong in one pass rather than one gate per run.
 PERF_FAILED=0
 if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   python3 "$ROOT/ci/check_perf.py" --results "$BUILD" || PERF_FAILED=1
