@@ -46,11 +46,11 @@
   rather than parses, where the two passes are cut, and exactly what a
   text-level rewriter cannot see
 - [Adapting ZLUDA's approach](designs/zluda_investigation_plan.md) — **an
-  investigation plan, nothing built**: what ZLUDA actually is (a PTX finalizer
-  and a driver API, not a translator), which of its parts survive a change of
-  target, the five things that decide whether the concept transfers to GRX-G100,
-  and why the GRX930 and the PTA chiplet need the library-forwarding half rather
-  than the compiler half
+  investigation plan, one gate written and unrun**: what ZLUDA actually is (a
+  PTX finalizer and a driver API, not a translator), which of its parts survive
+  a change of target, the five things that decide whether the concept transfers
+  to GRX-G100, and why the GRX930 and the PTA chiplet need the
+  library-forwarding half rather than the compiler half
 
 ## Libraries
 
