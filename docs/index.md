@@ -14,9 +14,10 @@
   allocator's own map
 - [grx-prof](designs/grx_prof.md) — the kernel timeline and the performance
   counters, and why the host clock and device cycles are never mixed
-- [Heterogeneous devices](designs/heterogeneous_devices.md) — **design, not
-  built**: where the backend seam goes for the GRX930 NPU, why abstracting the
-  driver is the wrong answer, and which of it can be gated before a c930 exists
+- [Heterogeneous devices](designs/heterogeneous_devices.md) — **design, with
+  one part built**: where the backend seam goes for the GRX930 NPU, why
+  abstracting the driver is the wrong answer, and which of it can be gated
+  before a c930 exists
 - [PTA on the CPU](designs/pta_cpu_integration.md) — **design, mostly
   built**: a photonic tensor tile in the c930 NPU, emulation-only by decision;
   why the weight-stationary systolic array is already the right dataflow, the
