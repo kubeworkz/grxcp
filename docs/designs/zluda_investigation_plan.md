@@ -208,8 +208,8 @@ which is most of a transformer's tensor work. Kernel-level `mma` in PTX does not
 | | What it is | Serves | Cost (est.) | Depends on |
 |---|---|---|---|---|
 | **Z-A** | A PTX front end in the module loader: `grxModuleLoadData` accepts PTX text or a fatbin, and the Rust front end compiles whichever it is through PTX→LLVM→Vortex to a `.vxbin`, cached. The architecture's fatbin already reserves a kind for a JIT fallback. | Kernels whose PTX we are handed | 2–3 months | 4.1, 4.2 |
-| **Z-B** | Library-level forwarding only: a cuBLAS-shaped entry point over grxBLAS, linked by a source port. No PTX at all. | A ported framework's hot path; the PTA tile | 3–6 weeks | nothing |
-| **Z-C** | A full driver shim — `libcuda.so` replacement so an unmodified binary runs, which no other step claims. | The whole CUDA ecosystem | 12+ months, and the entry points ZLUDA reaches through the Dark API are refused (§8) | Z-A, plus graphs, textures, IPC, MPS |
+| **Z-B** | Library-level forwarding only: a cuBLAS-shaped entry point over grxBLAS, linked by a source port. No PTX at all. | A ported framework's hot path; the GRX930's GEMM and the PTA tile | 3–6 weeks | nothing |
+| **Z-C** | A full driver shim — `libcuda.so` replacement so an unmodified binary runs, within the surface it can export without the Dark API (§8), which no other step claims. | The whole CUDA ecosystem | 12+ months, and the entry points ZLUDA reaches through the Dark API are refused (§8) | Z-A, plus graphs, textures, IPC, MPS |
 | **Z-D** | An offline AOT converter (`grxptx`) shipped as a tool, not a runtime path. | Build-time conversion, determinism, no JIT in the product | 1–2 months after Z-A | Z-A |
 
 **Recommendation: Z-B now, Z-A next, Z-C only if both land.** Z-B is worth
@@ -269,7 +269,7 @@ Two ways, and they are not interchangeable between Z-A and Z-D.
 
 **Linked against VOLT's LLVM** (`llvm-sys`) is what Z-A needs: the loader runs
 in the user's process, and a JIT that shells out would make the device
-toolchain a runtime dependency of every CUDA application. Three constraints
+toolchain a runtime dependency of every CUDA application. Four constraints
 follow. `llvm-sys` is locked to one LLVM major.minor, so the crate tracks the
 LLVM inside the llvm-vortex bundle that `ci/install_toolchain.sh` installs —
 a bundle pinned upstream by TOOLCHAIN_REV, not a version this repo names. It
@@ -540,12 +540,13 @@ checked-in symbol list matched exactly — all of it on simx and rtlsim.
 
 ### What the ordering buys
 
-Z0 and Z1 together cost about three weeks, and only Z0 is still a risk to the
+Z0 and Z1 together cost about three weeks, and only Z0 can still disqualify the
 route. Its atomics census is the cheapest fact in this plan and the one most
 likely to disqualify it, and it is not about translation quality. Z1's result
-turned residency into a packaging decision, with a gate that is written and
-unrun. What the ordering buys is that the disqualifying question is asked before
-a line of compiler is written.
+turned residency into a packaging decision whose gate is written and unrun; its
+remaining exposure is a base allocator, which is work rather than a verdict.
+What the ordering buys is that the disqualifying question is asked before a
+line of compiler is written.
 
 ---
 
