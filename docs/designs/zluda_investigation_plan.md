@@ -257,6 +257,34 @@ A panic must not unwind into the C caller. The entry point wraps its body in
 strategy stays `unwind`; with `panic = "abort"`, one malformed PTX would take
 the host process with it.
 
+### 5.2 How the Rust compiler crate reaches VOLT's LLVM
+
+Two ways, and they are not interchangeable between Z-A and Z-D.
+
+**Linked against the same LLVM** — `llvm-sys` against the llvm-vortex tree —
+is what Z-A needs. The module loader runs inside the user's process, and a JIT
+that shells out would make the device toolchain a runtime dependency of every
+CUDA application, on machines that will not have it. The constraint is exact
+rather than approximate: `llvm-sys` is version-locked to one LLVM major.minor
+feature, and the tree it must link is the one VOLT uses — the llvm-vortex
+build `ci/build_kernel.sh` builds against, whose bundled lld reports 20.1.8.
+It has to be that build rather than another of the same version, because two
+LLVMs in one process are a symbol collision and not a version skew: an
+`LLVMContext` from one is not the other's, the command-line option registry is
+global, and the assertion, ABI-breaking-check and RTTI settings are part of
+what the crate compiles against. The fork also has to be installed with its C
+API and static libraries and built with the RISC-V target and the +xvortex
+backend; a downstream build missing any of those makes this option unavailable
+rather than awkward.
+
+**Invoking VOLT as a subprocess** — emit IR, call the driver — has no ABI
+coupling and is the right shape for `grxptx`, which is a build-time tool and
+may assume the toolchain is installed. It is also the precedent this tree
+already has: `grxcc` shells out to clang twice rather than linking it. The
+constraint moves rather than disappears: the driver's CLI, the target triple
+and CPU string, and the IR version become the contract, and none of that can
+serve Z-A without installing a compiler on every user's machine.
+
 ---
 
 ## 6. Per chip: G100, GRX930, PTA
