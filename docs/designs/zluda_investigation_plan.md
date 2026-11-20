@@ -513,6 +513,10 @@ needs.
 
 **Exit gate.** A real consumer's GEMM call lands on grxBLAS and, with a PTA
 device selected, on the tile — numerically gated, with `analogGemm` reported.
+The numerical gate is section 5.3's, not a fresh one: every forwarded call
+compared bitwise against a direct grxBLAS call on the same inputs, the status
+translation forced through each failure path, and the checked-in symbol list
+matched exactly — all of it on simx and rtlsim.
 
 ### What the ordering buys
 
