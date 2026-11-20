@@ -31,6 +31,24 @@ were ours, and a phase 6 exit clause quoting a Phase 4 target that was never
 set. None were wrong when written. Reading does not catch this; only opening
 the path does.
 
+The gate also owns the six status entries in `docs/index.md` — heterogeneous
+devices, PTA on the CPU, PTA on the GPU, the TPA-QCN review, the developer
+interface, and ZLUDA. Each status is generated from the source document's
+`Status:` header, limited to the clauses the index presents and with
+parenthetical citations removed. The TPA-QCN review has no `Status:` line, so
+its title supplies `a review`. The one editorial qualifier the header cannot
+supply — `nothing built`, `not built`, or `one gate written and unrun` — is
+declared explicitly in the registry. `--sync-index-status` regenerates the
+index from the headers; the normal gate fails when it is stale. A small
+evidence registry names the paths behind each status. Their existence is
+checked; their sufficiency is not.
+
+The gate also validates backticked `path:line` references when the path
+resolves to a local file from the citing page or the repository root. It accepts
+a single line, a `line:column` pair (the column is not checked), and a
+`start-end` range, and fails when the file has no such line. A bare filename
+that resolves nowhere is counted as unchecked, like the cross-repository paths.
+
 Made mechanical, it immediately found two more. A ci/perf/baselines/\*.json tree
 was listed in `grxcp_architecture.md` section 10 as one of five verification
 gates, alongside three that exist — there is no ci/perf, there never was, and the
@@ -57,7 +75,13 @@ stays unbound rather than guessed. Anchors are checked against GitHub-style
 heading slugs for same-page `#fragment` and `page.md#fragment` links; that
 proves the heading exists, not that it still says what the link promised, and
 duplicate-heading `-1` suffixes are not modelled. Bound disagreements fail the
-gate. Paths into
+gate. The six index statuses prove only that the status stem still comes from
+the source header, that the index has not drifted, and that the listed evidence
+paths exist. They do not prove the status is true, that the evidence is
+sufficient, or that no unlisted capability exists; absence is not evidence. A
+`path:line` check proves only that the file has that line, not that the line
+still names the promised code; columns are parsed but not checked.
+Paths into
 other repositories — `grxgpu/...`, `c930/...`, fragments like `hw/dpi` —
 cannot be resolved from this checkout and are counted and printed rather than
 dropped, so if `tests/` were ever deleted its seventy-odd references would move
@@ -74,7 +98,12 @@ bare `§7` exists only in another document. A filename inside a link must not
 become the antecedent, or the self-test fails. Alias cases require a bound
 alias and a missing aliased section, and require `GPU architecture §7` and
 `c930 architecture document §7` to remain unbound while
-`GRXCP architecture §9` binds.
+`GRXCP architecture §9` binds. Status cases require all six generated values
+to match, catch a stale index status, a changed source header, and missing
+evidence, then sync the fixture index from its headers. Path:line cases cover a
+local hit, an end-of-file miss, a missing local file, a bare local filename, a
+line:column pair, a range, zero and reversed ranges, and the fenced/external
+exclusions.
 
 The **CROSS-DEVICE GATE** (`tests/unit/test_cross_device.cpp`) runs the runtime
 against two devices on a machine that has one GPU. It is phase 7's device model,

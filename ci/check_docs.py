@@ -24,7 +24,11 @@ path does. So:
      precede the number; with no document in scope, the number must exist in
      SOME document here;
   5. every markdown link carrying a `#fragment` names a heading that exists in
-     the target page, by GitHub's slug rules.
+     the target page, by GitHub's slug rules;
+  6. the six statuses in `docs/index.md` are generated from their documents'
+     headers, and the evidence paths named for them exist;
+  7. every backticked `path:line` reference to a local file names a line that
+     file actually has.
 
 WHAT EACH CHECK DOES NOT PROVE, stated because a gate that overstates itself is
 worse than no gate:
@@ -62,6 +66,17 @@ worse than no gate:
     two headings with the same text both slug to the same value here. No
     document uses an anchor today, so nothing measured changes; it is a limit
     for the first one that does.
+  * Check 6 proves that each index status is the status sentence in its source
+    document, limited to the clauses the index presents, plus the one declared
+    qualifier. It also proves that each declared evidence path exists. It does
+    **not** prove that the status is true, that the evidence is sufficient, or
+    that no unlisted capability exists. A path is a witness, not a verdict.
+  * Check 7 validates a line number only when the path resolves to a local
+    file from the citing page or the repository root. It proves that the file
+    has that many lines, not that the named line still contains the promised
+    code; an optional column is parsed but not checked, and a bare filename
+    that resolves nowhere is counted as unchecked, the same as the other
+    cross-repository references.
   * Fenced blocks are not read at all. They hold intended-layout diagrams and
     shell transcripts -- grxcp_architecture.md 9 lists a dozen files nobody has
     written yet -- and opening those would report a plan as a defect. This
@@ -75,7 +90,7 @@ worse than no gate:
 unless every one is caught, because a gate nobody has watched fail is not a
 gate. It runs first, every time.
 
-  ./ci/check_docs.py [--list-unchecked] [--self-test]
+  ./ci/check_docs.py [--list-unchecked] [--sync-index-status] [--self-test]
 """
 
 import pathlib
@@ -88,6 +103,12 @@ import tempfile
 SKIP_DIRS = {".git", "_sync", "_to_delete", "__pycache__"}
 
 BACKTICK_PATH = re.compile(r"`([A-Za-z0-9_][A-Za-z0-9_./+*-]*/[A-Za-z0-9_./+*-]*)`")
+# A trailing :column is accepted but not checked; only line and range bounds
+# are validated.
+PATH_LINE = re.compile(
+    r"`(?P<path>[A-Za-z0-9_][A-Za-z0-9_./+-]*\.[A-Za-z0-9_+-]+)"
+    r":(?P<line>\d+)(?:(?::\d+)|-(?P<end>\d+))?`"
+)
 MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
 # Every form a filename can be cited in: inline links and images, full or
 # collapsed reference links, shortcut references, and reference images.
@@ -121,6 +142,83 @@ FIXTURE_ALIASES = (
     ("CPU document", None, "c.md"),
     ("GRXCP architecture", None, "d.md"),
     ("plan", "a.md", "d.md"),
+)
+
+# The six statuses in docs/index.md are derived, not a second hand-written
+# copy. `parts` keeps the first N comma-separated clauses from the document's
+# status sentence; parenthetical citations are removed first. `qualifier` is
+# the only text the header cannot supply -- for example, the review's title
+# says it is a review, while the index also says nothing was built. The gate
+# prints the generated status when the index disagrees, so a status edit shows
+# exactly what changed.
+#
+# Evidence paths are presence checks only. They keep a status from pointing at
+# an invented artifact; they do not prove that the artifact is enough to make
+# the status true. See the limitation in the module docstring and ci/README.md.
+STATUS_INDEX = (
+    {
+        "label": "Heterogeneous devices",
+        "doc": "docs/designs/heterogeneous_devices.md",
+        "source": "status",
+        "parts": 2,
+        "qualifier": None,
+        "evidence": ("src/backends/npu_c930", "src/runtime/context.cpp"),
+    },
+    {
+        "label": "PTA on the CPU",
+        "doc": "docs/designs/pta_cpu_integration.md",
+        "source": "status",
+        "parts": 2,
+        "qualifier": None,
+        "evidence": (
+            "src/backends/npu_c930",
+            "tests/libs/test_grxblas_npu.cpp",
+            "tests/unit/test_npu_analog_property.cpp",
+        ),
+    },
+    {
+        "label": "PTA on the GPU",
+        "doc": "docs/designs/pta_gpu_integration.md",
+        "source": "status",
+        "parts": 2,
+        "qualifier": None,
+        "evidence": ("docs/designs/pta_gpu_sched.py",),
+    },
+    {
+        "label": "TPA-QCN PTA review",
+        "doc": "docs/designs/pta_tpaqcn_review.md",
+        "source": "title",
+        "parts": 1,
+        "qualifier": "nothing built",
+        "evidence": (
+            "docs/designs/pta_tpaqcn_audit.py",
+            "docs/designs/pta_tpaqcn_measured.py",
+        ),
+    },
+    {
+        "label": "The GRXCP developer interface",
+        "doc": "docs/designs/developer_interface.md",
+        "source": "status",
+        "parts": 1,
+        "qualifier": "not built",
+        "evidence": ("tests/bench/block_cycles.cpp",),
+    },
+    {
+        "label": "Adapting ZLUDA's approach",
+        "doc": "docs/designs/zluda_investigation_plan.md",
+        "source": "status",
+        "parts": 1,
+        "qualifier": "one gate written and unrun",
+        "evidence": ("tests/libs/test_two_modules.cpp",),
+    },
+)
+
+STATUS_LINE = re.compile(r"^\*\*Status:\s*(?P<text>.+?)\*\*", re.M)
+TITLE_REVIEW = re.compile(r"^#\s+.*?:\s*(?P<text>.+?)\s+of\b", re.M)
+INDEX_ENTRY = re.compile(
+    r"^- \[(?P<label>[^\]]+)\]\((?P<target>[^)]+)\)"
+    r"\s+\u2014\s+\*\*(?P<status>.+?)\*\*:",
+    re.M | re.S,
 )
 
 DOC_MENTION = re.compile(r"`?((?:[A-Za-z0-9_./-]*/)?[A-Za-z0-9_]+\.md)`?")
@@ -178,6 +276,158 @@ def alias_pattern(entries):
     return pattern, {phrase.casefold(): target for phrase, target in entries}
 
 
+def normalize_status(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def generated_status(text: str, entry):
+    """The index status a document header generates, or None if it is absent."""
+    pattern = TITLE_REVIEW if entry.get("source") == "title" else STATUS_LINE
+    match = pattern.search(text)
+    if match is None:
+        return None
+    # Parenthetical citations do not change the status. The GPU entry says
+    # "except G1 (§7)"; the index presents the same claim without the citation.
+    raw = re.sub(r"\s*\([^)]*\)", "", match.group("text"))
+    clauses = [clause.strip() for clause in raw.split(",") if clause.strip()]
+    if not clauses:
+        return None
+    keep = max(1, int(entry.get("parts", 1)))
+    status = normalize_status(", ".join(clauses[:keep]).rstrip("."))
+    qualifier = entry.get("qualifier")
+    if qualifier:
+        status = f"{status}, {normalize_status(qualifier)}"
+    return status
+
+
+def index_status_entries(text: str):
+    """The link label -> status match for every status-bearing index entry."""
+    return {match.group("label"): match for match in INDEX_ENTRY.finditer(text)}
+
+
+def status_target(entry) -> str:
+    doc = entry["doc"].replace("\\", "/")
+    return doc[len("docs/"):] if doc.startswith("docs/") else doc
+
+
+def check_status_registry(root: pathlib.Path, registry=STATUS_INDEX):
+    """Check generated index statuses and their declared evidence paths.
+
+    Returns (statuses checked, evidence paths checked, failures). A failure is
+    the same (document, line, kind, detail) shape as scan() uses.
+    """
+    index_path = root / "docs/index.md"
+    if not index_path.is_file():
+        return 0, 0, [
+            ("docs/index.md", 0, "status index", "docs/index.md is missing")
+        ]
+    index_text = index_path.read_text(encoding="utf-8", errors="replace")
+    entries = index_status_entries(index_text)
+    failures = []
+    statuses_checked = 0
+    evidence_checked = 0
+
+    for entry in registry:
+        doc_path = root / entry["doc"]
+        generated = None
+        if doc_path.is_file():
+            generated = generated_status(
+                doc_path.read_text(encoding="utf-8", errors="replace"), entry
+            )
+        if generated is None:
+            failures.append((
+                entry["doc"], 0, "status header",
+                f"no {entry.get('source', 'status')} header for {entry['label']}",
+            ))
+
+        match = entries.get(entry["label"])
+        if match is None:
+            failures.append((
+                "docs/index.md", 0, "status index",
+                f"no status entry for {entry['label']}",
+            ))
+        else:
+            statuses_checked += 1
+            lineno = index_text.count("\n", 0, match.start()) + 1
+            if match.group("target") != status_target(entry):
+                failures.append((
+                    "docs/index.md", lineno, "status index",
+                    f"{entry['label']} links {match.group('target')}, "
+                    f"not {status_target(entry)}",
+                ))
+            actual = normalize_status(match.group("status"))
+            if generated is not None and actual != generated:
+                failures.append((
+                    "docs/index.md", lineno, "status",
+                    f"{entry['label']}: index says {actual!r}; "
+                    f"generated {generated!r}",
+                ))
+
+        for evidence in entry.get("evidence", ()):
+            if (root / evidence).exists():
+                evidence_checked += 1
+            else:
+                failures.append((
+                    entry["doc"], 0, "status evidence",
+                    f"{entry['label']}: {evidence}",
+                ))
+
+    return statuses_checked, evidence_checked, failures
+
+
+def sync_index_status(root: pathlib.Path, registry=STATUS_INDEX) -> int:
+    """Rewrite the six index status spans from their source headers."""
+    index_path = root / "docs/index.md"
+    if not index_path.is_file():
+        print("  FAIL  docs/index.md is missing")
+        return 1
+    raw = index_path.read_bytes()
+    newline = "\r\n" if b"\r\n" in raw else "\n"
+    text = raw.decode("utf-8").replace("\r\n", "\n")
+    entries = index_status_entries(text)
+    replacements = []
+    problems = []
+
+    for entry in registry:
+        match = entries.get(entry["label"])
+        if match is None:
+            problems.append(f"no status entry for {entry['label']}")
+            continue
+        if match.group("target") != status_target(entry):
+            problems.append(
+                f"{entry['label']} links {match.group('target')}, "
+                f"not {status_target(entry)}"
+            )
+            continue
+        doc_path = root / entry["doc"]
+        generated = None
+        if doc_path.is_file():
+            generated = generated_status(
+                doc_path.read_text(encoding="utf-8", errors="replace"), entry
+            )
+        if generated is None:
+            problems.append(
+                f"no {entry.get('source', 'status')} header for {entry['label']}"
+            )
+            continue
+        if normalize_status(match.group("status")) != generated:
+            replacements.append((*match.span("status"), generated))
+
+    if problems:
+        for problem in problems:
+            print(f"  FAIL  status index: {problem}")
+        return 1
+    for start, end, generated in reversed(replacements):
+        text = text[:start] + generated + text[end:]
+    if replacements:
+        index_path.write_bytes(text.replace("\n", newline).encode("utf-8"))
+    print(
+        f"  ok    {len(registry)} index statuses generated from headers"
+        + (f"; {len(replacements)} updated" if replacements else "; already current")
+    )
+    return 0
+
+
 def resolves(base: pathlib.Path, target: str) -> bool:
     """Does target exist under base? Globs count if they match anything."""
     if any(c in target for c in "*?["):
@@ -215,6 +465,7 @@ def scan(root: pathlib.Path, aliases=ALIASES):
     unchecked = {}  # first component -> [(document, line, text)]
     checked = {
         "paths": 0,
+        "path_lines": 0,
         "links": 0,
         "anchors": 0,
         "aliased": 0,
@@ -325,6 +576,37 @@ def scan(root: pathlib.Path, aliases=ALIASES):
                 else:
                     note_unchecked(head, rel, lineno, target)
 
+            # 1b. backticked file:line references, but only when the file is
+            # local. A bare filename that resolves nowhere is another tree's
+            # file, exactly like a bare filename without a line number.
+            for hit in PATH_LINE.finditer(line):
+                target = hit.group("path")
+                reference = hit.group(0).strip("`")
+                local_file = None
+                for base in (here, root):
+                    candidate = base / target
+                    if candidate.is_file():
+                        local_file = candidate
+                        break
+                if local_file is None:
+                    head = target.split("/", 1)[0]
+                    if head in repo_dirs:
+                        checked["path_lines"] += 1
+                        failures.append((rel, lineno, "path", target))
+                    else:
+                        note_unchecked(head, rel, lineno, reference)
+                    continue
+                checked["path_lines"] += 1
+                first = int(hit.group("line"))
+                last = int(hit.group("end") or first)
+                total = len(
+                    local_file.read_text(
+                        encoding="utf-8", errors="replace"
+                    ).splitlines()
+                )
+                if first < 1 or last < first or last > total:
+                    failures.append((rel, lineno, "path line", reference))
+
             # 2. markdown links to local pages
             for raw in MD_LINK.findall(line):
                 if raw.startswith(("http:", "https:", "mailto:", "ftp:")):
@@ -412,6 +694,13 @@ FIXTURE = {
     "a.md": """# A
 
 Good path `src/real.cpp`, bad path `src/gone.cpp`.
+Good file:line `src/real.cpp:1`, bad `src/real.cpp:2`.
+Good bare file:line `b.md:2`, bad `b.md:99`.
+Good file:line:col `src/real.cpp:1:1`.
+Good line range `src/real.cpp:1-1`, bad `src/real.cpp:1-2`.
+Bad missing local line `src/absent.cpp:2`.
+Bad zero line `src/real.cpp:0`.
+Bad reversed range `src/real.cpp:2-1`.
 Good link [b](b.md), bad link [gone](missing.md).
 Good anchor [b2](b.md#2-two), bad anchor [nine](b.md#9-missing).
 Good same-page [here](#a), bad same-page [nowhere](#no-such).
@@ -437,10 +726,10 @@ c930 architecture document §7.
 ## 5. Unbound
 
 Good bare §2.1, bad bare §8.8.
-Not ours: `upstream/thing.cpp` and `upstream/notes.md` §4.
+Not ours: `upstream/thing.cpp:9` and `upstream/notes.md` §4.
 
 ```
-A planned tree, not a claim: `src/planned.cpp` [p](planned.md) §7.7
+A planned tree, not a claim: `src/real.cpp:999` [p](planned.md) §7.7
 ```
 
 [ref]: b.md
@@ -458,7 +747,141 @@ EXPECTED = {
     ("alias", "c.md §9.9 (alias: CPU document)"),
     ("alias", "d.md §9.9 (alias: GRXCP architecture)"),
     ("section", "§8.8 (no document)"),
+    ("path line", "src/real.cpp:2"),
+    ("path line", "b.md:99"),
+    ("path line", "src/real.cpp:1-2"),
+    ("path", "src/absent.cpp"),
+    ("path line", "src/real.cpp:0"),
+    ("path line", "src/real.cpp:2-1"),
 }
+
+
+STATUS_FIXTURE = {
+    "docs/index.md": """# Index
+
+- [A](designs/a.md) — **design, with one part built**: A.
+- [B](designs/b.md) — **design, mostly built**: B.
+- [C](designs/c.md) — **a review, nothing built**: C.
+- [D](designs/d.md) — **a proposal, not built**: D.
+- [E](designs/e.md) — **an investigation plan, one gate written and unrun**: E.
+- [F](designs/f.md) — **design, staged behind the CPU path except G1**: F.
+""",
+    "docs/designs/a.md": "# A\n\n**Status: DESIGN, with one part built.**\n",
+    "docs/designs/b.md": "# B\n\n**Status: DESIGN, mostly built.**\n",
+    "docs/designs/c.md": "# C: a review of something\n",
+    "docs/designs/d.md": "# D\n\n**Status: a proposal, and the case.**\n",
+    "docs/designs/e.md": "# E\n\n**Status: an investigation plan, and an argument.**\n",
+    "docs/designs/f.md": (
+        "# F\n\n**Status: DESIGN, staged behind the CPU path except G1 (§7), "
+        "nothing built.**\n"
+    ),
+    "src/ev-a": "evidence\n",
+    "src/ev-b": "evidence\n",
+    "src/ev-c": "evidence\n",
+    "src/ev-d": "evidence\n",
+    "src/ev-e": "evidence\n",
+    "src/ev-f": "evidence\n",
+}
+
+STATUS_FIXTURE_REGISTRY = (
+    {"label": "A", "doc": "docs/designs/a.md", "source": "status",
+     "parts": 2, "qualifier": None, "evidence": ("src/ev-a",)},
+    {"label": "B", "doc": "docs/designs/b.md", "source": "status",
+     "parts": 2, "qualifier": None, "evidence": ("src/ev-b",)},
+    {"label": "C", "doc": "docs/designs/c.md", "source": "title",
+     "parts": 1, "qualifier": "nothing built", "evidence": ("src/ev-c",)},
+    {"label": "D", "doc": "docs/designs/d.md", "source": "status",
+     "parts": 1, "qualifier": "not built", "evidence": ("src/ev-d",)},
+    {"label": "E", "doc": "docs/designs/e.md", "source": "status",
+     "parts": 1, "qualifier": "one gate written and unrun",
+     "evidence": ("src/ev-e",)},
+    {"label": "F", "doc": "docs/designs/f.md", "source": "status",
+     "parts": 2, "qualifier": None, "evidence": ("src/ev-f",)},
+)
+
+
+def status_self_test() -> bool:
+    """Exercise generation, drift detection, evidence checks, and sync."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        for name, body in STATUS_FIXTURE.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+        index_path = root / "docs/index.md"
+        index_text = index_path.read_text(encoding="utf-8")
+        ok = True
+
+        checked, evidence, failures = check_status_registry(
+            root, STATUS_FIXTURE_REGISTRY
+        )
+        if failures or checked != 6 or evidence != 6:
+            print(
+                f"  FAIL  self-test: status registry checked {checked} statuses "
+                f"and {evidence} evidence paths, {len(failures)} failures"
+            )
+            for failure in failures:
+                print(f"        {failure}")
+            ok = False
+
+        # A stale index status must fail, and must name the generated value.
+        index_path.write_text(
+            index_text.replace("design, mostly built", "design, mostly done"),
+            encoding="utf-8",
+        )
+        _, _, failures = check_status_registry(root, STATUS_FIXTURE_REGISTRY)
+        if not any(kind == "status" for _, _, kind, _ in failures):
+            print("  FAIL  self-test: a stale index status was NOT caught")
+            ok = False
+
+        # Restore the index so the next case cannot pass on the stale text above.
+        index_path.write_text(index_text, encoding="utf-8")
+
+        # A header edit must fail even when the index still has the old text.
+        a_path = root / "docs/designs/a.md"
+        a_text = a_path.read_text(encoding="utf-8")
+        a_path.write_text(
+            a_text.replace("one part built", "one part done"), encoding="utf-8"
+        )
+        _, _, failures = check_status_registry(root, STATUS_FIXTURE_REGISTRY)
+        if not any(kind == "status" for _, _, kind, _ in failures):
+            print("  FAIL  self-test: a changed status header was NOT caught")
+            ok = False
+        a_path.write_text(a_text, encoding="utf-8")
+
+        # A missing evidence path must fail. Restore it for the sync check.
+        ev_c = root / "src/ev-c"
+        ev_c.unlink()
+        _, _, failures = check_status_registry(root, STATUS_FIXTURE_REGISTRY)
+        if not any(kind == "status evidence" for _, _, kind, _ in failures):
+            print("  FAIL  self-test: missing status evidence was NOT caught")
+            ok = False
+        ev_c.write_text("evidence\n", encoding="utf-8")
+
+        # The generator must put the header-derived value back in the index.
+        index_path.write_text(
+            index_text.replace("design, mostly built", "design, mostly done"),
+            encoding="utf-8",
+        )
+        if sync_index_status(root, STATUS_FIXTURE_REGISTRY) != 0:
+            print("  FAIL  self-test: status sync failed")
+            ok = False
+        else:
+            synced = index_path.read_text(encoding="utf-8")
+            if "**design, mostly built**" not in synced:
+                print("  FAIL  self-test: status sync did not restore the header value")
+                ok = False
+            _, _, failures = check_status_registry(root, STATUS_FIXTURE_REGISTRY)
+            if failures:
+                print("  FAIL  self-test: registry still fails after sync")
+                ok = False
+
+        if ok:
+            print(
+                "  ok    self-test: index statuses are generated from headers, "
+                "stale text and missing evidence are caught"
+            )
+        return ok
 
 
 def self_test() -> bool:
@@ -485,6 +908,7 @@ def self_test() -> bool:
         # catches above could come from a checker that fails everything.
         for key, want in (
             ("paths", 1),
+            ("path_lines", 10),
             ("links", 1),
             ("anchors", 2),
             ("aliased", 3),
@@ -501,9 +925,17 @@ def self_test() -> bool:
         if "upstream" not in unchecked or "upstream/notes.md" not in unchecked:
             print("  FAIL  self-test: another repository's paths were adjudicated")
             ok = False
+        if not any(
+            text == "upstream/thing.cpp:9"
+            for items in unchecked.values()
+            for _, _, text in items
+        ):
+            print("  FAIL  self-test: another repository's line reference was adjudicated")
+            ok = False
         if ok:
             print("  ok    self-test: every planted broken reference is caught")
-        return ok
+        status_ok = status_self_test()
+        return ok and status_ok
 
 
 def main() -> int:
@@ -511,11 +943,20 @@ def main() -> int:
         return 1
 
     root = pathlib.Path(__file__).resolve().parent.parent
+    if "--sync-index-status" in sys.argv:
+        return sync_index_status(root)
+
     docs, checked, unchecked, failures = scan(root)
+    statuses, evidence, status_failures = check_status_registry(root)
 
     print(f"  {len(docs)} markdown files, {sum(checked.values())} references checked")
     print(
-        f"        {checked['paths']} backticked paths, {checked['links']} links, "
+        f"        {statuses} index statuses generated, "
+        f"{evidence} status evidence paths checked"
+    )
+    print(
+        f"        {checked['paths']} backticked paths, "
+        f"{checked['path_lines']} path:line references, {checked['links']} links, "
         f"{checked['anchors']} anchors, {checked['aliased']} aliased sections, "
         f"{checked['named']} named sections, {checked['bound']} bound sections, "
         f"{checked['bare']} bare sections"
@@ -546,15 +987,22 @@ def main() -> int:
                 for doc, lineno, text in items:
                     print(f"        {doc}:{lineno}: {text}")
 
+    if status_failures:
+        print(f"  FAIL  {len(status_failures)} status or evidence checks failed:")
+        for rel, lineno, kind, target in status_failures:
+            print(f"        {rel}:{lineno}: {kind}: {target}")
+
     if failures:
         print(f"  FAIL  {len(failures)} references do not resolve:")
         for rel, lineno, kind, target in failures:
             print(f"        {rel}:{lineno}: {kind}: {target}")
+
+    if failures or status_failures:
         return 1
 
     print(
         "  ok    every documented path, link, anchor, alias and bound section "
-        "reference resolves"
+        "reference resolves; index statuses and evidence paths agree"
     )
     return 0
 
