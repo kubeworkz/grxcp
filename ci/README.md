@@ -13,13 +13,17 @@ consistent, the error surface behaves, and the honesty flags are still set.
 
 The **DOCS GATE** (`ci/check_docs.py`) runs first, because it needs nothing
 built. It opens every `path/like/this` written in backticks in every markdown
-file, resolves every markdown link relative to the page making it, and checks
-that a reference like `cuda_mapping.md 7.13` names a section that document
-actually has. It exists because a sweep done by hand found six dangling
-references that several careful readings had not — a bench file renamed out from
-under two documents, three GRXGPU paths written as if they were ours, and a
-phase 6 exit clause quoting a Phase 4 target that was never set. None were wrong
-when written. Reading does not catch this; only opening the path does.
+file, resolves every inline markdown link relative to the page making it, and
+checks that a reference like `cuda_mapping.md 7.13` names a section that
+document actually has. It binds a bare `§7.13` to the document named before it
+on the same line when exactly one is named and that mention is not only inside
+a markdown link — inline, reference-style or image — and it checks each
+`#fragment` on those links against the headings of its target page. It exists
+because a sweep done by hand found six dangling references that several
+careful readings had not — a bench file renamed out from under two documents,
+three GRXGPU paths written as if they were ours, and a phase 6 exit clause
+quoting a Phase 4 target that was never set. None were wrong when written.
+Reading does not catch this; only opening the path does.
 
 Made mechanical, it immediately found two more. A ci/perf/baselines/\*.json tree
 was listed in `grxcp_architecture.md` section 10 as one of five verification
@@ -29,30 +33,37 @@ baselines. And `gpu_chip_design.md` §15 exposed a bug in the checker itself,
 which demanded a dotted section number and so mistook a reference into another
 repository for a section existing nowhere.
 
-The hand sweep globbed thirteen markdown files; this reads all seventeen, so the
-five READMEs under `src/`, `tests/` and `tools/` are covered for the first time.
-Fenced blocks are deliberately not read — `grxcp_architecture.md` section 9 is
-an intended-layout tree listing a dozen files nobody has written yet, and
-opening those would report a plan as a defect. Measured: zero reference-shaped
-strings currently live inside a fence, so that rule costs no coverage today.
+The hand sweep globbed thirteen markdown files; this reads every markdown file
+in the tree, including the READMEs under `src/`, `tests/` and `tools/`. Fenced
+blocks are deliberately not read — `grxcp_architecture.md` section 9 is an
+intended-layout tree listing a dozen files nobody has written yet, and opening
+those would report a plan as a defect. Measured: zero reference-shaped strings
+currently live inside a fence, so that rule costs no coverage today.
 
-What it does **not** prove: that a reference points at the *right* place. A bare
-`section 7.10`, three lines below a sentence naming `cuda_mapping.md`, is only
-readable as such by a human; the checker requires the number to exist in some
-document here, which is the strongest rule with no false positives. Paths into
-other repositories — `grxgpu/...`, `c930/...`, fragments like `hw/dpi` — cannot
-be resolved from this checkout and are counted and printed rather than dropped,
-so if `tests/` were ever deleted its seventy-odd references would move from
-checked to unchecked in plain sight instead of quietly passing.
+What it does **not** prove: that every reference points at the *right* place.
+A bare `section 7.10` binds to a document only when exactly one is named before
+it on the same line and that mention is not only inside a markdown link. With
+no eligible mention, the number must exist in some document here, not
+necessarily the intended one. A filename inside an inline, reference-style or
+image link is a citation, not the subject of the sentence, so it never binds
+the number. Anchors are checked against GitHub-style heading slugs for
+same-page `#fragment` and `page.md#fragment` links; that proves the heading
+exists, not that it still says what the link promised, and duplicate-heading
+`-1` suffixes are not modelled. Bound disagreements fail the gate. Paths into
+other repositories — `grxgpu/...`, `c930/...`, fragments like `hw/dpi` —
+cannot be resolved from this checkout and are counted and printed rather than
+dropped, so if `tests/` were ever deleted its seventy-odd references would move
+from checked to unchecked in plain sight instead of quietly passing.
 
-Watched failing, on every run: `--self-test` plants one broken reference of each
-of the four kinds in a fixture tree, next to a sound one of each, and fails
-unless all four are caught and none of the sound ones are reported. Five
-ablations turn it red — suppressing the missing-path report, reporting every
-path as missing, letting a named reference ignore its leading path (which made
-`grxgpu/AGENTS.md` §4 resolve against *our* AGENTS.md, silently and
-successfully, since ours does have a section 4), accepting any section number,
-and reading fenced blocks.
+Watched failing, on every run: `--self-test` builds a fixture tree with a
+sound reference of each kind next to a broken one — a missing path, a
+missing link, a bad cross-document anchor, a bad same-page anchor, a wrong
+named section, a bare number bound to the wrong document, and a bare number
+that exists nowhere. It fails unless every planted failure is caught and no
+sound reference is reported. The fixture also cites `b.md` inside inline,
+reference-style and image links — label, alt text and target — while the
+bare `§7` exists only in another document. A filename inside a link must not
+become the antecedent, or the self-test fails.
 
 The **CROSS-DEVICE GATE** (`tests/unit/test_cross_device.cpp`) runs the runtime
 against two devices on a machine that has one GPU. It is phase 7's device model,

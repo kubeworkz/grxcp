@@ -16,8 +16,13 @@ path does. So:
      makes the link;
   3. every reference of the form `some_doc.md 7.13` names a section that
      some_doc.md actually has;
-  4. every bare `§7.13` or `(section 7.13)` names a section number that exists
-     in SOME document here.
+  4. every bare `§7.13` or `(section 7.13)` names a section number in the
+     nearest document named before it on its line, when that line names exactly
+     one and the mention is not only inside a markdown link (inline,
+     reference-style or image); with no document in scope, the number must exist
+     in SOME document here;
+  5. every markdown link carrying a `#fragment` names a heading that exists in
+     the target page, by GitHub's slug rules.
 
 WHAT EACH CHECK DOES NOT PROVE, stated because a gate that overstates itself is
 worse than no gate:
@@ -31,25 +36,39 @@ worse than no gate:
     the count would say so.
   * Check 3 is skipped when the named .md is not in this repository, for the
     same reason.
-  * Check 4 proves the number exists somewhere, NOT that the reference points
-    at the right document. A bare `section 7.10` three lines under a sentence
-    naming cuda_mapping.md is only readable as such by a human. Checking it
-    against every document is the strongest thing that has no false positives,
-    and it still catches the failure that matters: a section number that exists
-    nowhere at all.
+  * Check 4 binds a bare number to a document only when that document is named
+    on the same line before the number, and no other document is. A paragraph is
+    too coarse: a citation at its start would make every later number its
+    responsibility, which is how the first version of this check produced
+    fifteen wrong-document failures. When the mention is missing or ambiguous,
+    the reference is counted as unbound and falls back to the pooled check: the
+    number exists somewhere, not necessarily where the writer meant. Bound
+    failures are failures; unbound successes are printed in the unchecked count
+    rather than silently counted as proof.
+  * A filename that appears only inside a markdown link -- inline, reference
+    style, or image -- is a citation, not the subject of the sentence, so it
+    does not bind a later number. The board plan's "[doc](doc.md), §4.3 and
+    §3.3" means the plan's own sections; binding those numbers to doc.md was
+    wrong every time.
+  * Check 5 proves a heading with that slug exists. It does not prove the
+    heading still says what the link promised, and it cannot catch a link whose
+    anchor survives a rewrite of the section's contents.
+  * Check 5 does not implement GitHub's `-1` suffixes for duplicate headings:
+    two headings with the same text both slug to the same value here. No
+    document uses an anchor today, so nothing measured changes; it is a limit
+    for the first one that does.
   * Fenced blocks are not read at all. They hold intended-layout diagrams and
     shell transcripts -- grxcp_architecture.md 9 lists a dozen files nobody has
     written yet -- and opening those would report a plan as a defect. This
     excludes nothing today: measured against the current tree, zero
     reference-shaped strings live inside a fence. It is a rule for the next
     person who puts one there.
-  * Nothing here checks link ANCHORS, because no document currently uses one.
   * A bare `filename.md` in backticks, with no directory, is not checked --
     too many of those are other repositories' files.
 
---self-test plants one broken reference of each of the four kinds in a fixture
-tree and fails unless all four are caught, because a gate nobody has watched
-fail is not a gate. It runs first, every time.
+--self-test plants a broken reference of each kind in a fixture tree and fails
+unless every one is caught, because a gate nobody has watched fail is not a
+gate. It runs first, every time.
 
   ./ci/check_docs.py [--list-unchecked] [--self-test]
 """
@@ -65,6 +84,14 @@ SKIP_DIRS = {".git", "_sync", "_to_delete", "__pycache__"}
 
 BACKTICK_PATH = re.compile(r"`([A-Za-z0-9_][A-Za-z0-9_./+*-]*/[A-Za-z0-9_./+*-]*)`")
 MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
+# Every form a filename can be cited in: inline links and images, full or
+# collapsed reference links, shortcut references, and reference images.
+LINK_SPAN = re.compile(
+    r"!?\[[^\]]*\]\([^)]*\)"
+    r"|!?\[[^\]]*\]\[[^\]]*\]"
+    r"|!?\[[^\]]+\]"
+)
+DOC_MENTION = re.compile(r"`?((?:[A-Za-z0-9_./-]*/)?[A-Za-z0-9_]+\.md)`?")
 
 # A named reference takes two forms and they need different strictness. With an
 # explicit marker -- `foo.md` §15, foo.md section 7.4 -- any number is a section
@@ -84,7 +111,16 @@ NAMED_SECTION = re.compile(
     r"(?:(?:§ ?|section |sec\. )(\d+(?:\.\d+)*)|(\d+\.\d+))"
 )
 BARE_SECTION = re.compile(r"(?:§ ?|section |sec\. )(\d+(?:\.\d+)*)")
-HEADING = re.compile(r"^#{2,6}\s+(\d+(?:\.\d+)*)\.?(?:\s|$)")
+HEADING = re.compile(r"^#{2,6}\s+(\d+(?:\.\d+)*)\.?(?:\s+(.*?))?\s*$")
+ANY_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
+
+
+def slug(text: str) -> str:
+    """GitHub's heading slug, near enough: lowercase, punctuation removed."""
+    s = text.strip().lower().replace("`", "")
+    s = re.sub(r"[^\w\s-]", "", s)
+    s = re.sub(r"\s+", "-", s)
+    return s.strip("-")
 
 
 def resolves(base: pathlib.Path, target: str) -> bool:
@@ -122,30 +158,49 @@ def scan(root: pathlib.Path):
 
     failures = []   # (relative document, line number, kind, what is missing)
     unchecked = {}  # first component -> [(document, line, text)]
-    checked = {"paths": 0, "links": 0, "named": 0, "bare": 0}
+    checked = {
+        "paths": 0,
+        "links": 0,
+        "anchors": 0,
+        "named": 0,
+        "bound": 0,
+        "bare": 0,
+    }
 
     def note_unchecked(key, doc, lineno, text):
         unchecked.setdefault(key, []).append((doc, lineno, text))
 
-    # Section numbers, per document and pooled. Pooled is what check 4 consults.
+    # Section numbers and heading slugs, per document. The numbers are what
+    # checks 3 and 4 consult; the slugs are what check 5 opens.
     headings = {}
+    slugs = {}
     for doc in docs:
-        nums = set()
+        nums = {}
+        slugs[doc] = set()
         for line in doc.read_text(encoding="utf-8", errors="replace").splitlines():
             m = HEADING.match(line)
             if m:
-                nums.add(m.group(1))
+                nums[m.group(1)] = (m.group(2) or "").strip().rstrip("#").strip()
+            h = ANY_HEADING.match(line)
+            if h:
+                slugs[doc].add(slug(h.group(1)))
         headings[doc] = nums
     all_headings = set().union(*headings.values()) if headings else set()
 
     by_basename = {}
     for doc in docs:
         by_basename.setdefault(doc.name, doc)
+    path_to_doc = {doc.resolve(): doc for doc in docs}
+
+    def named_doc(name):
+        """The document a mention names, if it is one of ours."""
+        return by_basename.get(name.rsplit("/", 1)[-1])
 
     for doc in docs:
         rel = doc.relative_to(root).as_posix()
         here = doc.parent
         text = doc.read_text(encoding="utf-8", errors="replace")
+
         fenced = False
         for lineno, line in enumerate(text.splitlines(), 1):
             # Fenced blocks are skipped. They hold intended-layout diagrams and
@@ -173,14 +228,26 @@ def scan(root: pathlib.Path):
                     note_unchecked(head, rel, lineno, target)
 
             # 2. markdown links to local pages
-            for target in MD_LINK.findall(line):
-                if target.startswith(("http:", "https:", "mailto:", "#", "ftp:")):
+            for raw in MD_LINK.findall(line):
+                if raw.startswith(("http:", "https:", "mailto:", "ftp:")):
                     continue
-                target = target.split("#", 1)[0]
+                target, _, frag = raw.partition("#")
                 if not target:
+                    checked["anchors"] += 1
+                    if frag not in slugs.get(doc, set()):
+                        failures.append((rel, lineno, "anchor", raw))
                     continue
                 if resolves(here, target) or resolves(root, target):
                     checked["links"] += 1
+                    if frag:
+                        candidate = here / target
+                        if not candidate.exists():
+                            candidate = root / target
+                        target_doc = path_to_doc.get(candidate.resolve())
+                        if target_doc is not None:
+                            checked["anchors"] += 1
+                            if frag not in slugs[target_doc]:
+                                failures.append((rel, lineno, "anchor", raw))
                     continue
                 head = target.split("/", 1)[0]
                 if target.endswith(".md") or head in repo_dirs:
@@ -206,42 +273,85 @@ def scan(root: pathlib.Path):
                 if num not in headings[target_doc]:
                     failures.append((rel, lineno, "section", f"{name} {num}"))
 
-            # 4. bare "§7.13" / "(section 7.13)" -- must exist somewhere here
-            for num in BARE_SECTION.findall(NAMED_SECTION.sub("", line)):
+            # 4. bare "§7.13" / "(section 7.13)", bound to a document named
+            # earlier on the same line when there is exactly one.
+            masked = NAMED_SECTION.sub(lambda m: " " * len(m.group(0)), line)
+            links = [(m.start(), m.end()) for m in LINK_SPAN.finditer(line)]
+            mentions = []
+            for m in DOC_MENTION.finditer(line):
+                if any(start <= m.start() < end for start, end in links):
+                    continue
+                target = named_doc(m.group(1))
+                if target is not None and target in headings:
+                    mentions.append((m.start(), target))
+            for m in BARE_SECTION.finditer(masked):
+                num = m.group(1)
+                scope = {d for pos, d in mentions if pos < m.start()}
+                if len(scope) == 1:
+                    target_doc = next(iter(scope))
+                    checked["bound"] += 1
+                    if num not in headings[target_doc]:
+                        failures.append((
+                            rel, lineno, "bound",
+                            f"{target_doc.name} §{num} (bound)",
+                        ))
+                    continue
                 checked["bare"] += 1
                 if num not in all_headings:
                     failures.append((rel, lineno, "section", f"§{num} (no document)"))
+                else:
+                    note_unchecked("unbound section", rel, lineno, f"§{num}")
 
     return docs, checked, unchecked, failures
 
 
 FIXTURE = {
     "src/real.cpp": "int main() { return 0; }\n",
-    "b.md": "# B\n\n## 2. Two\n\n### 2.1 Two point one\n",
+    "b.md": "# B\n\n## 2. Two\n\n### 2.1 Two point one\n\n## 4. Four (more)\n",
+    "c.md": "# C\n\n## 7. Seven\n",
     "a.md": """# A
 
 Good path `src/real.cpp`, bad path `src/gone.cpp`.
 Good link [b](b.md), bad link [gone](missing.md).
+Good anchor [b2](b.md#2-two), bad anchor [nine](b.md#9-missing).
+Good same-page [here](#a), bad same-page [nowhere](#no-such).
 Good section b.md 2.1, bad section b.md 9.9.
+
+Reference link [b.md][ref] says §7.
+Image link ![b.md](https://example.com/pic.png) says §7.
+Reference image ![b.md][img] says §7.
+Inline target [text](b.md) says §7.
+Image target ![text](b.md) says §7.
+
+b.md says §2.1 and §9.9.
+
+## 5. Unbound
+
 Good bare §2.1, bad bare §8.8.
 Not ours: `upstream/thing.cpp` and `upstream/notes.md` §4.
 
 ```
 A planned tree, not a claim: `src/planned.cpp` [p](planned.md) §7.7
 ```
+
+[ref]: b.md
+[img]: https://example.com/pic.png
 """,
 }
 
 EXPECTED = {
     ("path", "src/gone.cpp"),
     ("link", "missing.md"),
+    ("anchor", "b.md#9-missing"),
+    ("anchor", "#no-such"),
     ("section", "b.md 9.9"),
+    ("bound", "b.md §9.9 (bound)"),
     ("section", "§8.8 (no document)"),
 }
 
 
 def self_test() -> bool:
-    """Plant one broken reference of each kind and require all four to be caught."""
+    """Plant a broken reference of each kind and require every one to be caught."""
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         for name, body in FIXTURE.items():
@@ -261,8 +371,15 @@ def self_test() -> bool:
             print(f"  FAIL  self-test: a sound reference was reported: {kind} {target}")
             ok = False
         # The good half of each pair has to have been checked and passed, or the
-        # four catches above could come from a checker that fails everything.
-        for key, want in (("paths", 1), ("links", 1), ("named", 2), ("bare", 2)):
+        # catches above could come from a checker that fails everything.
+        for key, want in (
+            ("paths", 1),
+            ("links", 1),
+            ("anchors", 2),
+            ("named", 2),
+            ("bound", 2),
+            ("bare", 2),
+        ):
             if checked[key] < want:
                 print(f"  FAIL  self-test: only {checked[key]} {key} checked, want {want}")
                 ok = False
@@ -270,7 +387,7 @@ def self_test() -> bool:
             print("  FAIL  self-test: another repository's paths were adjudicated")
             ok = False
         if ok:
-            print("  ok    self-test: all four kinds of broken reference are caught")
+            print("  ok    self-test: every planted broken reference is caught")
         return ok
 
 
@@ -284,8 +401,19 @@ def main() -> int:
     print(f"  {len(docs)} markdown files, {sum(checked.values())} references checked")
     print(
         f"        {checked['paths']} backticked paths, {checked['links']} links, "
-        f"{checked['named']} named sections, {checked['bare']} bare sections"
+        f"{checked['anchors']} anchors, {checked['named']} named sections, "
+        f"{checked['bound']} bound sections, {checked['bare']} bare sections"
     )
+
+    unbound = unchecked.pop("unbound section", [])
+    if unbound:
+        print(
+            f"  {len(unbound)} bare sections had no document in scope -- "
+            "checked only for existence somewhere"
+        )
+        if "--list-unchecked" in sys.argv:
+            for doc, lineno, text in unbound:
+                print(f"        {doc}:{lineno}: {text}")
 
     if unchecked:
         total = sum(len(v) for v in unchecked.values())
@@ -308,7 +436,10 @@ def main() -> int:
             print(f"        {rel}:{lineno}: {kind}: {target}")
         return 1
 
-    print("  ok    every documented path, link and section reference resolves")
+    print(
+        "  ok    every documented path, link, anchor and bound section "
+        "reference resolves"
+    )
     return 0
 
 
