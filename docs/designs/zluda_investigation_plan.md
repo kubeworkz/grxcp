@@ -466,10 +466,10 @@ not the same size, and one of them does not exist: a `.vxbin` has no relocation
 information left in it, so the loader has nothing with which to rebase, while the
 base is already a per-launch 64-bit value in the KMU descriptor. That makes
 per-module link bases sufficient and puts the dependency the right way round —
-the work is a base allocator, a build-time slot check, a collision error and a
-rebuilt negative control, all in GRXCP. The rebase-in-loader answer becomes a
-GRX-G100 proposal and is off the critical path. The detail, with the source
-citations, is in `cuda_mapping.md` 7.13.
+the work is a base allocator and a collision error, all in GRXCP; the
+build-time slot check and its negative control are written. The rebase-in-loader
+answer becomes a GRX-G100 proposal and is off the critical path. The detail,
+with the source citations, is in `cuda_mapping.md` 7.13.
 
 **What that changes here, and what it does not.** Z1 stops being a risk to the
 route: residency is a packaging decision, and a PTX front end is the easy case
@@ -573,9 +573,11 @@ stricter than the surface is comfortable with.
   tile, and no 9418-cycle launch preamble. None of those is true here.
 - **No NVIDIA code, and no Dark API dependency in a shipped path — Z-C
   included.** Reading a file format is not the same as depending on an
-  undocumented interface, and only the first is acceptable in the product. Where
-  ZLUDA reaches an entry point through `cuGetExportTable`, the shim refuses that
-  call rather than depending on the table.
+  undocumented interface, and only the first is acceptable in the product. The
+  cublas_v2.h Z-B ships is written here from the published interface, not copied
+  from the toolkit, and where ZLUDA reaches an entry point through
+  `cuGetExportTable`, the shim refuses that call rather than depending on the
+  table.
 
 ---
 
@@ -600,8 +602,9 @@ Both cannot be funded at once, and the choice turns on two facts:
    (llama.cpp's are; inductor's are; PyTorch eager's are not) is a different
    proposition, which is why Z0 counts *launches per module*, not just
    instructions.
-2. **What the buyer cannot get otherwise.** Graph ingestion requires the customer
-   to convert a model. A driver shim requires nothing. That is ZLUDA's entire
+2. **What the buyer cannot get otherwise.** Graph ingestion requires the
+   customer to convert a model. A driver shim requires no conversion — only a
+   binary inside the surface it can reach (section 5). That is ZLUDA's entire
    value proposition, and it is a real one or the project would not exist.
 
 **The question for the project owner, which this document does not answer:** is
