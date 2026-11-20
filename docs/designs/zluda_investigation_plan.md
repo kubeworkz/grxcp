@@ -106,7 +106,7 @@ ZLUDA's repository, not to this tree.)
 | `zluda` runtime | **replace** | HIP underneath. Ours is `vortex2.h`, which the architecture already calls the driver layer. |
 | `zluda_blas`, `zluda_dnn`, `zluda_fft`, `zluda_sparse` | **replace** | Forward to grxBLAS / grxDNN / grxFFT instead of rocBLAS / MIOpen / hipFFT. |
 | `instruction_mode_to_global_mode` (a compiler pass, not a crate) | **reimplement the idea** | PTX carries rounding and denormal modes per instruction; our ISA carries them in a global `fcsr`. Same problem class, different instruction set. ZLUDA solved it with a graph-colouring/LP formulation because it was 60% of compile time on large inputs. Read it before reinventing it. |
-| `dark_api`, `cuGetExportTable` tables | **avoid** | Undocumented NVIDIA interfaces. ZLUDA needs them for some libraries; nothing in a first integration should depend on them. |
+| `dark_api`, `cuGetExportTable` tables | **avoid** | Undocumented NVIDIA interfaces. ZLUDA reaches some calls through them; no shipped path here does, Z-C included (section 8). |
 
 The pattern in that table is the plan's shape: **keep the parts that read
 NVIDIA's format, rebuild the parts that talk to hardware.**
@@ -209,7 +209,7 @@ which is most of a transformer's tensor work. Kernel-level `mma` in PTX does not
 |---|---|---|---|---|
 | **Z-A** | A PTX front end in the module loader: `grxModuleLoadData` accepts PTX text or a fatbin, and the Rust front end compiles whichever it is through PTX→LLVM→Vortex to a `.vxbin`, cached. The architecture's fatbin already reserves a kind for a JIT fallback. | Kernels whose PTX we are handed | 2–3 months | 4.1, 4.2 |
 | **Z-B** | Library-level forwarding only: a cuBLAS-shaped entry point over grxBLAS, linked by a source port. No PTX at all. | A ported framework's hot path; the PTA tile | 3–6 weeks | nothing |
-| **Z-C** | A full driver shim — `libcuda.so` replacement so an unmodified binary runs, which no other step claims. | The whole CUDA ecosystem | 12+ months, and it needs the Dark API | Z-A, plus graphs, textures, IPC, MPS |
+| **Z-C** | A full driver shim — `libcuda.so` replacement so an unmodified binary runs, which no other step claims. | The whole CUDA ecosystem | 12+ months, and the entry points ZLUDA reaches through the Dark API are refused (§8) | Z-A, plus graphs, textures, IPC, MPS |
 | **Z-D** | An offline AOT converter (`grxptx`) shipped as a tool, not a runtime path. | Build-time conversion, determinism, no JIT in the product | 1–2 months after Z-A | Z-A |
 
 **Recommendation: Z-B now, Z-A next, Z-C only if both land.** Z-B is worth
@@ -336,7 +336,7 @@ casts. It links libgrxblas.so, which links libgrxrt.
 The refusers are the rest of that surface: cublasSetPointerMode accepts HOST
 and returns NOT_SUPPORTED for DEVICE because grxBLAS reads scalars from host
 memory, and cublasSetWorkspace_v2 is NOT_SUPPORTED. libcublasLt is not shipped
-at all — the Lt surface belongs with Z-C's Dark API work, and an absent soname
+at all — the Lt surface belongs with Z-C, if it is built, and an absent soname
 fails at load naming the library, which is the honest failure.
 
 The surface is a checked-in symbol list, compared exactly against the
@@ -562,9 +562,11 @@ stricter than the surface is comfortable with.
 - **No performance claim transfers from ZLUDA.** "Near-native on AMD" is a
   statement about a machine with atomics, a fixed warp width, a 16x16x16 tensor
   tile, and no 9418-cycle launch preamble. None of those is true here.
-- **No NVIDIA code, and no Dark API dependency in a shipped path.** Reading a
-  file format is not the same as depending on an undocumented interface, and only
-  the first is acceptable in the product.
+- **No NVIDIA code, and no Dark API dependency in a shipped path — Z-C
+  included.** Reading a file format is not the same as depending on an
+  undocumented interface, and only the first is acceptable in the product. Where
+  ZLUDA reaches an entry point through `cuGetExportTable`, the shim refuses that
+  call rather than depending on the table.
 
 ---
 
