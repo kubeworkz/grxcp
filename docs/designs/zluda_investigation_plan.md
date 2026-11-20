@@ -511,12 +511,13 @@ A cuBLAS-shaped entry point over grxBLAS, routed by device profile. Independent
 of every other step, valuable if all of them fail, and the same work the PTA path
 needs.
 
-**Exit gate.** A real consumer's GEMM call lands on grxBLAS and, with a PTA
-device selected, on the tile — numerically gated, with `analogGemm` reported.
-The numerical gate is section 5.3's, not a fresh one: every forwarded call
-compared bitwise against a direct grxBLAS call on the same inputs, the status
-translation forced through each failure path, and the checked-in symbol list
-matched exactly — all of it on simx and rtlsim.
+**Exit gate.** A real consumer — a source port that keeps its cublas calls and
+links the shim, not a binary drop-in (section 5.3) — has a GEMM call land on
+grxBLAS and, with a PTA device selected, on the tile, with `analogGemm`
+reported. The numerical gate is section 5.3's, not a fresh one: every
+forwarded call compared bitwise against a direct grxBLAS call on the same
+inputs, the status translation forced through each failure path, and the
+checked-in symbol list matched exactly — all of it on simx and rtlsim.
 
 ### What the ordering buys
 
