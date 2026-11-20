@@ -724,9 +724,13 @@ echo "==> BLOCK SGEMM IN SITU: is the kernel rule right where the GEMMs live"
 # at zero -- and measured per launch, flipping those two calls SAVES 5990 cycles
 # on a 259043-cycle block.
 #
-# The gate: no single flip may make the block faster. Declining a win is
-# reported and not gated, matching the isolated sweep, because only picking a
-# loss can leave a program slower than it was before the tuned kernel existed.
+# The gate: no single flip may make the block faster. A saving means the rule
+# runs the slower kernel there -- it declined a win -- and that fails the run,
+# matching the isolated sweep's rule_wrong_missed. That is the error worth
+# gating: picking a loss leaves a program slower than it was before the tuned
+# kernel existed. Reported and not gated: flips that moved nothing,
+# alternatives that were not reachable, and calls outside every measured
+# stage -- none of them says whether a kernel choice cost anything.
 #
 # 112 seconds, measured: 19 runs of the block bench.
 if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" && -x "$BUILD/block_cycles" ]]; then
