@@ -308,7 +308,8 @@ libcublas.so.11, so the same source builds a second artifact under that
 soname. One per CUDA major is not a choice: the loader looks for the name the
 binary recorded.
 
-The exports are the classic cuBLAS symbols grxBLAS can answer:
+The exports are the classic cuBLAS entry points: those grxBLAS can answer
+forward, and the rest exist to refuse by name. The forwarded ones:
 
 | cuBLAS export | grxBLAS call |
 |---|---|
@@ -332,9 +333,9 @@ real data. The two status enums are not numerically equal — grxBLAS
 ALLOC_FAILED is 2 where cuBLAS is 3 — so the shim translates rather than
 casts. It links libgrxblas.so, which links libgrxrt.
 
-Everything outside the table is refused, not faked: pointer mode accepts HOST
+The refusers are the rest of that surface: cublasSetPointerMode accepts HOST
 and returns NOT_SUPPORTED for DEVICE because grxBLAS reads scalars from host
-memory, cublasSetWorkspace_v2 is NOT_SUPPORTED, and libcublasLt is not shipped
+memory, and cublasSetWorkspace_v2 is NOT_SUPPORTED. libcublasLt is not shipped
 at all — the Lt surface belongs with Z-C's Dark API work, and an absent soname
 fails at load naming the library, which is the honest failure.
 
@@ -372,8 +373,9 @@ to waste a quarter.
 
 **GRX-G100 — the only PTX target.** It is the only device with a programmable
 SIMT pipeline (architecture §6: `GRX_CAP_KERNEL_LAUNCH`), so it is the only place
-a PTX finalizer means anything. Everything in sections 4 and 5 applies here and
-only here.
+a PTX finalizer means anything. The PTX parts of sections 4 and 5 apply here
+and only here; the forwarding does not — it reaches all three chips, which is
+what the next two paragraphs are about.
 
 **GRX930 — not a PTX target, and it should not be made one.** The c930 NPU has
 no programmable pipeline and refuses kernel launch by design; its entry point is
