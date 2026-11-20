@@ -99,14 +99,14 @@ ZLUDA's repository, not to this tree.)
 | Component | Disposition | Why |
 |---|---|---|
 | `ptx_parser`, `ptx` | **reuse** | Hand-written, tolerant of real-world PTX. This is the part that is expensive to write and worthless to rewrite. |
-| `cuda_types`, `dark_api` | **reuse** | CUDA ABI structs and fatbin parsing — the fatbin magic and per-file headers are how modules get extracted at all. |
+| `cuda_types` | **reuse** | CUDA ABI structs and fatbin parsing — the fatbin magic and per-file headers are how modules get extracted at all. |
 | `zluda_trace` | **reuse as instrument** | Our cheapest way to census what a workload actually needs. Section 7's Z0 rests on it. |
 | `ptxas` (`zoc`) | **reuse as shape** | An offline PTX compiler with a CLI is what `grxptx` would be; its argument surface is a usable spec. |
 | `compiler`, `llvm_zluda` | **replace** | AMDGPU target and comgr. Ours is VOLT's LLVM and the RISC-V SIMT backend. |
 | `zluda` runtime | **replace** | HIP underneath. Ours is `vortex2.h`, which the architecture already calls the driver layer. |
 | `zluda_blas`, `zluda_dnn`, `zluda_fft`, `zluda_sparse` | **replace** | Forward to grxBLAS / grxDNN / grxFFT instead of rocBLAS / MIOpen / hipFFT. |
 | `instruction_mode_to_global_mode` (a compiler pass, not a crate) | **reimplement the idea** | PTX carries rounding and denormal modes per instruction; our ISA carries them in a global `fcsr`. Same problem class, different instruction set. ZLUDA solved it with a graph-colouring/LP formulation because it was 60% of compile time on large inputs. Read it before reinventing it. |
-| Dark API / `cuGetExportTable` tables | **avoid** | Undocumented NVIDIA interfaces. ZLUDA needs them for some libraries; nothing in a first integration should depend on them. |
+| `dark_api`, `cuGetExportTable` tables | **avoid** | Undocumented NVIDIA interfaces. ZLUDA needs them for some libraries; nothing in a first integration should depend on them. |
 
 The pattern in that table is the plan's shape: **keep the parts that read
 NVIDIA's format, rebuild the parts that talk to hardware.**
@@ -417,8 +417,9 @@ argued with.
 
 The usual way to use ZLUDA's trace shim needs hardware we do not have. The useful
 half does not: a fatbin is a file, and the PTX inside it can be extracted
-statically — ZLUDA's `dark_api` crate parses the container, and `cuobjdump -ptx`
-does the same from the CUDA toolkit. So the census is an offline exercise.
+statically — ZLUDA's `cuda_types` crate parses the container, and
+`cuobjdump -ptx` does the same from the CUDA toolkit. So the census is an
+offline exercise.
 
 Take three workloads: one framework model (a small llama.cpp or PyTorch build),
 one closed-source CUDA application, and one hand-written sample as a control.
