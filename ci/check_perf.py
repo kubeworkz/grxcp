@@ -137,21 +137,37 @@ def block_totals(doc):
 
 
 def compare(name, measured, baseline):
-    """Returns (verdict, lines). Verdict is 'ok', 'moved', 'structure' or 'device'."""
+    """Returns (verdict, lines).
+
+    Verdict is 'ok', 'moved', 'structure' or 'device'. 'device' means the
+    comparison was refused because the numbers belong to another machine; the
+    caller fails the gate on it, since nothing was verified, and must not
+    report it as either a pass or a moved cycle count.
+    """
     lines = []
 
-    # The device record first, and it is a REFUSAL rather than a failure. Cycle
-    # counts from a different core width, a different SM count or a different
-    # simulator are not a regression and not a pass -- they are numbers about
-    # another machine, and reporting them either way would be a lie.
+    # The device record first: a different core width, SM count or simulator
+    # makes these numbers about another machine, and comparing them would be a
+    # lie in either direction. The comparison is therefore refused -- and the
+    # refusal FAILS the gate, because a run that could not be compared has
+    # verified nothing. It is not a regression, and the report says so: the
+    # failure is "this gate did not run", not "cycles moved".
     if measured.get("device") != baseline.get("device"):
         lines.append("        measured on:  " + json.dumps(measured.get("device")))
         lines.append("        baseline for: " + json.dumps(baseline.get("device")))
+        lines.append(
+            "        the gate fails: a run that cannot be compared has verified"
+            " nothing"
+        )
         return "device", lines
 
     if measured.get("config") != baseline.get("config"):
         lines.append("        measured config:  " + json.dumps(measured.get("config")))
         lines.append("        baseline config:  " + json.dumps(baseline.get("config")))
+        lines.append(
+            "        the gate fails: a run that cannot be compared has verified"
+            " nothing"
+        )
         return "device", lines
 
     m, b = flatten(measured), flatten(baseline)
@@ -337,7 +353,10 @@ def run(results_dir, regenerate, baselines=None):
         if verdict == "ok":
             print(f"  ok    {label}")
         elif verdict == "device":
-            print(f"  REFUSED  {label}: this is a different machine or configuration")
+            print(
+                f"  FAIL  {label}: not compared -- this is a different machine "
+                f"or configuration"
+            )
             rc = 1
         elif verdict == "structure":
             print(f"  FAIL  {label}: the measurement changed shape")
@@ -401,14 +420,17 @@ def self_test():
     base = _doc()
     check("identical documents pass", compare("t", _doc(), base)[0], "ok")
     check("one cycle of drift fails", compare("t", _doc(total=1001), base)[0], "moved")
+    device_verdict, device_lines = compare(
+        "t", _doc(device={"name": "Y", "sms": 8, "warp": 32, "mhz": 400}), base
+    )
+    check("a different device is not compared", device_verdict, "device")
     check(
-        "a different device is refused, not compared",
-        compare("t", _doc(device={"name": "Y", "sms": 8, "warp": 32, "mhz": 400}),
-                base)[0],
-        "device",
+        "and refusing to compare fails the gate",
+        any("the gate fails" in x for x in device_lines),
+        True,
     )
     check(
-        "a different config is refused, not compared",
+        "a different config is not compared",
         compare("t", _doc(config={"sgemm": "naive"}), base)[0],
         "device",
     )

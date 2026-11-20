@@ -797,11 +797,13 @@ the cycles is how the last one went unnoticed for three commits.
 
 Three things it refuses to do. It will not compare across a **different device
 record** — a different core width or SM count is not a regression and not a
-pass, it is numbers about another machine, so that outcome is REFUSED rather
-than failed. It will not report a **renamed or reordered stage** as a
-regression; structure is part of the metric key, so that is a separate verdict
-with a separate fix. And it will not run the benches itself: the two steps above
-already wrote the files, so what is gated is exactly what was printed.
+pass, it is numbers about another machine, so the comparison is refused and the
+gate **fails**: a run that cannot be compared has verified nothing, and that
+outcome is never reported as a moved cycle count. It will not report a
+**renamed or reordered stage** as a regression; structure is part of the metric
+key, so that is a separate verdict with a separate fix. And it will not run the
+benches itself: the two steps above already wrote the files, so what is gated is
+exactly what was printed.
 
 It is also the one gate here that is **deferred rather than fatal**. Everything
 else exits on the spot; a moved cycle count must not hide a correctness
@@ -819,13 +821,13 @@ the exact value is. A band wide enough to absorb 8.7% of layout would also
 swallow a genuine 8% regression, which is the worse trade.
 
 Separately, `check_perf.py --self-test` runs in **tier 1**, where there is no
-device: it checks that the comparator refuses a different machine, fails on one
-cycle of drift, calls a renamed stage a structural change, honours a declared
-tolerance *and says so*, and that two configurations with identical cycles fail
-the naive/register-blocked control. Four ablations turn it red. That self-test
-was itself wrong once — it read the real baselines directory, so the day real
-baselines appeared its missing-baseline case stopped reaching the
-missing-baseline path.
+device: it checks that a different machine is not compared *and fails the gate*,
+that one cycle of drift fails, that a renamed stage is a structural change,
+that a declared tolerance is honoured *and announced*, and that two
+configurations with identical cycles fail the naive/register-blocked control.
+Four ablations turn it red. That self-test was itself wrong once — it read the
+real baselines directory, so the day real baselines appeared its
+missing-baseline case stopped reaching the missing-baseline path.
 
 Regenerating is `ci/check_perf.py --results build-real --regenerate`, and the
 point of it is the diff: a moved number is meant to arrive in review beside the
