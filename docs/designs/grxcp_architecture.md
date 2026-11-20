@@ -710,8 +710,9 @@ GRXCP inherits the GRX-G100 project's verification discipline, adapted:
    the block and GEMM benches were byte-identical and the kernel image
    rebuilds bit-identically; a moved number is a moved number. Only raw
    integers are stored — shares and speedups are derived at compare time, so no
-   figure carries its own rounding, and the gate is deferred rather than fatal
-   so a cycle count cannot hide a wrong answer in a gate below it.
+   figure carries its own rounding, and the gate is one of two that are
+   **deferred rather than fatal**, the PHASE 3 EXIT GATE being the other, so a
+   cycle count cannot hide a wrong answer in a gate below it.
 
    This line asserted all of that for months while there was no `ci/perf` at
    all, and nothing noticed until the docs gate opened the path. What is written
