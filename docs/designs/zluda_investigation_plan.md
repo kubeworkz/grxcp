@@ -1,10 +1,11 @@
 # Adapting ZLUDA's approach to GRXCP
 
 **Status: an investigation plan, and an argument about what to measure first.**
-Nothing here is built. Every figure is either measured in this project and cited
-to the document that measured it, or marked as an estimate. The recommendation is
-separable from the arithmetic: if section 4's blockers turn out not to bite, the
-ordering in section 7 should change.
+Nothing here has run on a device: Z1's two-module gate is written and unrun,
+and everything else is design. Every figure is either measured in this project
+and cited to the document that measured it, or marked as an estimate. The
+recommendation is separable from the arithmetic: if section 4's blockers turn
+out not to bite, the ordering in section 7 should change.
 
 **Question this answers.** Can GRXCP adopt ZLUDA's approach so that CUDA
 *binaries* — not CUDA source — run on GRX-G100, and what does that mean for the
@@ -85,7 +86,7 @@ structural resemblance, not a coincidence, and it is the reason the hardest part
 of ZLUDA's job is at least the *same* hardest part here rather than a new one.
 
 Note what (a)–(c) do **not** say. They do not say it will work quickly, and they
-say nothing at all about performance, which is where section 4's fourth blocker
+say nothing at all about performance, which is where section 4's last blocker
 lives.
 
 ---
@@ -532,10 +533,12 @@ checked-in symbol list matched exactly — all of it on simx and rtlsim.
 
 ### What the ordering buys
 
-Z0 and Z1 together cost about three weeks and can kill the route before a
-compiler is written. That is deliberate: the two cheapest facts in this plan are
-also the two most likely to be disqualifying, and neither of them is about
-translation quality.
+Z0 and Z1 together cost about three weeks, and only Z0 is still a risk to the
+route. Its atomics census is the cheapest fact in this plan and the one most
+likely to disqualify it, and it is not about translation quality. Z1's result
+turned residency into a packaging decision, with a gate that is written and
+unrun. What the ordering buys is that the disqualifying question is asked before
+a line of compiler is written.
 
 ---
 
@@ -615,9 +618,11 @@ not.
 
 1. **Z0's census** — offline, no AMD hardware, one week. This is the only step
    that produces a fact we do not already have.
-2. **Z1's question** to the GRX-G100 team, asked early rather than at phase start
-   (the same discipline the roadmap already applies to its upstream dependencies):
-   can images be made relocatable, and is `VX_CFG_EXT_A_ENABLED` ever on?
+2. **The atomics question** to the GRX-G100 team, asked early rather than at
+   phase start (the same discipline the roadmap already applies to its upstream
+   dependencies): is `VX_CFG_EXT_A_ENABLED` ever on? Z1's packaging half no
+   longer waits on them — reading the path showed per-module link bases are
+   sufficient — so the base allocator and the collision error are GRXCP work.
 3. **Z4 started in parallel** — the forwarding that gives a source port its
    cublas calls on grxBLAS, not a path for unmodified binaries (section 5.3) —
    because it is worth doing even if Z2 fails.
