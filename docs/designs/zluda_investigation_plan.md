@@ -322,10 +322,12 @@ first group:
 | cublasSgemv_v2, cublasSaxpy_v2, cublasSscal_v2 | grxblasSgemv, grxblasSaxpy, grxblasSscal |
 
 cublasGemmEx is the one that does not map one-to-one. grxblasGemmEx accepts
-only fp16 in with fp32 out, and int8 in with int32 out where the device's
-tensor unit was built for it; the fp32 pairing is grxblasSgemm's job. So the
-shim routes by the types it is given and returns NOT_SUPPORTED for a pairing
-neither can do — bf16 among them, which grxBLAS has no path for at all.
+only fp16 in with fp32 out, and int8 in with int32 out where the device can
+run that pairing — a G100 whose tensor unit was built for it, or the NPU and
+the PTA tile, which grxBLAS routes int8 to and nothing else; the fp32 pairing
+is grxblasSgemm's job. So the shim routes by the types it is given and returns
+NOT_SUPPORTED for a pairing neither can do — bf16 among them, which grxBLAS
+has no path for at all.
 
 Both sides are column-major with the same operation codes, so op(A) crosses
 unchanged; conjugate transpose becomes transpose, which is what it means for
