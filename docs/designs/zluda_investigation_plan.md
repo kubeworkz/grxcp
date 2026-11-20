@@ -2,10 +2,13 @@
 
 **Status: an investigation plan, and an argument about what to measure first.**
 Nothing here has run on a device: Z1's two-module gate is written and unrun,
-and everything else is design. Every figure is either measured in this project
-and cited to the document that measured it, or marked as an estimate. The
-recommendation is separable from the arithmetic: if section 4's blockers turn
-out not to bite, the ordering in section 7 should change.
+and everything else is design. A Z1 result was read from source on
+2026-11-20 — per-module link bases suffice, and the rebase-in-loader answer
+is off the critical path — but the gate remains unexecuted (section 7). Every
+figure is either measured in this project and cited to the document that
+measured it, or marked as an estimate. The recommendation is separable from the
+arithmetic: if section 4's blockers turn out not to bite, the ordering in
+section 7 should change.
 
 **Question this answers.** Can GRXCP adopt ZLUDA's approach so that CUDA
 *binaries* — not CUDA source — run on GRX-G100, and what does that mean for the
