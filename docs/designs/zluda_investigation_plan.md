@@ -106,6 +106,11 @@ ZLUDA's repository, not to this tree.)
 The pattern in that table is the plan's shape: **keep the parts that read
 NVIDIA's format, rebuild the parts that talk to hardware.**
 
+Our version will be written in **Rust**, as ZLUDA is. That follows from the
+table rather than from taste: the parts worth reusing are Rust crates, so the
+port can keep them in their own language and replace only the crates that talk
+to hardware, behind the boundary the table already draws.
+
 ---
 
 ## 4. Five things that decide it
