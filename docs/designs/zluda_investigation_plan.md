@@ -41,7 +41,11 @@ Facts about it that matter to us, kept short:
   The driver API is the contract; the runtime API is somebody else's binary.
 - **Libraries are forwarded, not reimplemented.** cuBLAS→rocBLAS,
   cuBLASLt→hipBLASLt, cuSPARSE→rocSPARSE, cuDNN 8/9→MIOpen, cuFFT→hipFFT.
-  Coverage is explicitly partial and the project says so.
+  Coverage is explicitly partial and the project says so. It works there
+  because a CUDA stack is still in the process — ZLUDA's driver shim below,
+  NVIDIA's cudart above — to allocate and create streams; it is not a pattern
+  that survives their absence, which is why section 5's Z-B serves a source
+  port and not an unmodified binary.
 - **It ships a tracing shim** that logs every CUDA call and dumps every module
   it is handed, plus an offline compiler (`zoc`) shaped like `ptxas`.
 - **Its hardware floor is a warning to us.** RX 5000 and newer only, and the
@@ -203,16 +207,17 @@ which is most of a transformer's tensor work. Kernel-level `mma` in PTX does not
 | | What it is | Serves | Cost (est.) | Depends on |
 |---|---|---|---|---|
 | **Z-A** | A PTX front end in the module loader: `grxModuleLoadData` accepts PTX text or a fatbin, and the Rust front end compiles whichever it is through PTX→LLVM→Vortex to a `.vxbin`, cached. The architecture's fatbin already reserves a kind for a JIT fallback. | Kernels whose PTX we are handed | 2–3 months | 4.1, 4.2 |
-| **Z-B** | Library-level forwarding only: a cuBLAS-shaped entry point over grxBLAS. No PTX at all. | Frameworks' hot path; the PTA tile | 3–6 weeks | nothing |
-| **Z-C** | A full driver shim — `libcuda.so` replacement so an unmodified binary runs. | The whole CUDA ecosystem | 12+ months, and it needs the Dark API | Z-A, plus graphs, textures, IPC, MPS |
+| **Z-B** | Library-level forwarding only: a cuBLAS-shaped entry point over grxBLAS, linked by a source port. No PTX at all. | A ported framework's hot path; the PTA tile | 3–6 weeks | nothing |
+| **Z-C** | A full driver shim — `libcuda.so` replacement so an unmodified binary runs, which no other step claims. | The whole CUDA ecosystem | 12+ months, and it needs the Dark API | Z-A, plus graphs, textures, IPC, MPS |
 | **Z-D** | An offline AOT converter (`grxptx`) shipped as a tool, not a runtime path. | Build-time conversion, determinism, no JIT in the product | 1–2 months after Z-A | Z-A |
 
 **Recommendation: Z-B now, Z-A next, Z-C only if both land.** Z-B is worth
 starting this week because its payoff is independent of the PTX question
 entirely — it is the same work the PTA path needs, and it is the shape ZLUDA
-itself uses for the libraries it does not want to reimplement. Z-A is the
-experiment that answers whether the concept transfers. Z-C is the thing the word
-"ZLUDA" usually means, and it is the last thing to attempt, not the first.
+itself uses for the libraries it does not want to reimplement, minus the CUDA
+stack it relies on underneath. Z-A is the experiment that answers whether the
+concept transfers. Z-C is the thing the word "ZLUDA" usually means, and it is
+the last thing to attempt, not the first.
 
 Note Z-D separately: for a platform whose selling point is determinism and
 replayability, an AOT converter is arguably a *better* product than a JIT, and it
@@ -583,8 +588,9 @@ CUDA-shaped work without an ingestion layer (Z-A and Z-B, and then the plan is
 what section 7 describes)? Z0 is designed to inform that choice with counts, not
 with arguments.
 
-The two are not exclusive forever — Z-B is a strict subset of both — but a plan
-that assumes Z-C without saying so would be the expensive mistake here.
+The two are not exclusive forever — Z-B's forwarding is work either branch
+would need — but a plan that assumes Z-C without saying so would be the
+expensive mistake here.
 
 ---
 
