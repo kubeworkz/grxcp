@@ -202,7 +202,7 @@ which is most of a transformer's tensor work. Kernel-level `mma` in PTX does not
 
 | | What it is | Serves | Cost (est.) | Depends on |
 |---|---|---|---|---|
-| **Z-A** | A PTX front end in the module loader: `grxModuleLoadData` accepts PTX, compiles through PTX→LLVM→Vortex to a `.vxbin`, cached. The architecture's fatbin already reserves a kind for a JIT fallback. | Kernels whose PTX we are handed | 2–3 months | 4.1, 4.2 |
+| **Z-A** | A PTX front end in the module loader: `grxModuleLoadData` accepts PTX text or a fatbin, and the Rust front end compiles whichever it is through PTX→LLVM→Vortex to a `.vxbin`, cached. The architecture's fatbin already reserves a kind for a JIT fallback. | Kernels whose PTX we are handed | 2–3 months | 4.1, 4.2 |
 | **Z-B** | Library-level forwarding only: a cuBLAS-shaped entry point over grxBLAS. No PTX at all. | Frameworks' hot path; the PTA tile | 3–6 weeks | nothing |
 | **Z-C** | A full driver shim — `libcuda.so` replacement so an unmodified binary runs. | The whole CUDA ecosystem | 12+ months, and it needs the Dark API | Z-A, plus graphs, textures, IPC, MPS |
 | **Z-D** | An offline AOT converter (`grxptx`) shipped as a tool, not a runtime path. | Build-time conversion, determinism, no JIT in the product | 1–2 months after Z-A | Z-A |
@@ -224,16 +224,16 @@ The front end is a Rust `staticlib` linked into `libgrxrt`, not a cdylib loaded
 at run time: the loader already owns the device and the module's lifetime, and a
 second shared object would add an install step and a version skew for no
 benefit. A small `extern "C"` surface crosses per load — compile, taking the
-container bytes and writing the `.vxbin` through out-parameters the way the
-rest of the C API returns results, and a free for the buffer it hands back,
-since the allocator that made a buffer must be the one that releases it. Only
-C types cross: no Rust `enum`, `String` or slice, no C++ type reaches Rust,
-and any struct the boundary ever needs is a POD in `include/grx/grx_abi.h`
-with the others.
+image bytes, PTX text or a fatbin, and writing the `.vxbin` through
+out-parameters the way the rest of the C API returns results, and a free for
+the buffer it hands back, since the allocator that made a buffer must be the
+one that releases it. Only C types cross: no Rust `enum`, `String` or slice,
+no C++ type reaches Rust, and any struct the boundary ever needs is a POD in
+`include/grx/grx_abi.h` with the others.
 
-The Rust side parses the container, which is what the `cuda_types` reuse in
-section 3 is for: the loader passes the bytes it was handed, not PTX it
-extracted itself.
+The loader does not extract anything first: PTX text crosses as itself, and a
+fatbin is parsed on the Rust side, which is what the `cuda_types` reuse in
+section 3 is for.
 
 Errors are mapped at the boundary, by name, not passed through as opaque codes:
 
