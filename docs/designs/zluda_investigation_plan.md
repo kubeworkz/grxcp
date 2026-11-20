@@ -111,6 +111,10 @@ table rather than from taste: the parts worth reusing are Rust crates, so the
 port can keep them in their own language and replace only the crates that talk
 to hardware, behind the boundary the table already draws.
 
+One build consequence follows: cargo joins the prerequisites beside the C/C++
+toolchain that `ci/build_mock.sh` already assumes, since the reused crates are
+built by it.
+
 ---
 
 ## 4. Five things that decide it
