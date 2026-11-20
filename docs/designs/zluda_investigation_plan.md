@@ -378,10 +378,10 @@ no programmable pipeline and refuses kernel launch by design; its entry point is
    `LD_AUDIT` for one that hard-codes its library path. On a GRX930 host there is
    no NVIDIA runtime to sit under us, so this only matters for cross-development
    from an x86 workstation.
-2. **Its GEMM is reached by Z-B, not by PTX.** A cuBLAS call routed to grxBLAS
-   lands on whichever engine the device profile names — the tensor unit, the NPU,
-   or the tile. That routing already exists in the design; forwarding is the only
-   new part.
+2. **Its GEMM is reached by Z-B, not by PTX.** A ported program's cuBLAS call
+   routed to grxBLAS lands on whichever engine the device profile names — the
+   tensor unit, the NPU, or the tile. That routing already exists in the design;
+   forwarding is the only new part.
 
 **PTA chiplet — the place the ZLUDA pattern fits best, precisely because it is
 the least like a GPU.** The chiplet has no memory of its own and no kernel launch
@@ -612,7 +612,9 @@ not.
 2. **Z1's question** to the GRX-G100 team, asked early rather than at phase start
    (the same discipline the roadmap already applies to its upstream dependencies):
    can images be made relocatable, and is `VX_CFG_EXT_A_ENABLED` ever on?
-3. **Z4 started in parallel**, because it is worth doing even if Z2 fails.
+3. **Z4 started in parallel** — the forwarding that gives a source port its
+   cublas calls on grxBLAS, not a path for unmodified binaries (section 5.3) —
+   because it is worth doing even if Z2 fails.
 4. **Write nothing into the roadmap until Z2 passes or fails.** A phase added
    before the concept is demonstrated is a commitment made on an assumption, which
    is the mistake 7.27's two prior retractions were made of.
