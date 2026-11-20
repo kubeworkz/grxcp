@@ -1,11 +1,13 @@
 // TWO LIBRARIES, ONE PROCESS. That is the whole gate.
 //
 // grxBLAS and grxDNN each ship precompiled device kernels in a .vxbin, and
-// every .vxbin links at the same fixed load address (STARTUP_ADDR), so exactly
-// ONE module can be resident on the device at a time -- cuda_mapping.md 7.13.
-// Within a library that is a packaging detail: grxBLAS puts sgemm and GemmEx in
-// one image and nobody outside notices. Across libraries it is a program that
-// does not run. A transformer layer is attention and GEMM from grxBLAS and
+// neither chooses a load base: both images link at STARTUP_ADDR, so exactly ONE
+// of them can be resident -- cuda_mapping.md 7.13. (A second address is enough
+// to hold a second image, which is what tests/libs/test_two_modules.cpp checks;
+// the libraries here have no way to ask for one, and no need to.) Within a
+// library it is a packaging detail: grxBLAS puts sgemm and GemmEx in one image
+// and nobody outside notices. Across libraries it is a program
+// that does not run. A transformer layer is attention and GEMM from grxBLAS and
 // layer norm and softmax from grxDNN, in one process, and the second library to
 // initialise would fail to load its kernels.
 //

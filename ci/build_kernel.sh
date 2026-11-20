@@ -16,6 +16,23 @@
 # runtime libvortex2.a, and is converted to a .vxbin by grxgpu's vxbin.py --
 # which appends the VXSYMTAB footer that lets grxModuleGetFunction resolve an
 # entry by name.
+#
+# PLACEMENT. The loader maps an image at the min_vma its .vxbin header carries
+# and never relocates it, so an image has to be LINKED where it will live.
+# --slot N picks 1 MiB slot N above the module base -- 0x180000000 + N * 1 MiB
+# on RV64 -- which is how two modules come to be resident in one process
+# (cuda_mapping.md 7.13). Slot 0 is the historical address, so an unqualified
+# build is unchanged.
+#
+# PLACEMENT IS CHECKED AFTER PACKAGING, not trusted: min_vma must be the address
+# that was asked for, the image must fit its slot, and it must end below the
+# per-hart stack region. The driver does not fence that region off, so a slot
+# that ran into it would be accepted and then overwritten by the next launch's
+# stack -- silent corruption, not an error.
+#
+# -D NAME=VALUE passes a define to the kernel compile. It exists for the few
+# tests whose point is that two builds of one source differ, which cannot be
+# expressed with a runtime argument.
 
 set -euo pipefail
 
@@ -27,7 +44,10 @@ SRC=""
 CONFIGS=""
 CONFIGS_SET=0
 SANITIZE=0
+SLOT=0
+SLOT_SIZE=$(( 1 << 20 ))
 EXTRA_INCLUDES=()
+EXTRA_DEFINES=()
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -38,14 +58,18 @@ while [[ $# -gt 0 ]]; do
     --xlen)    XLEN="$2"; shift 2 ;;
     --configs) CONFIGS="$2"; CONFIGS_SET=1; shift 2 ;;
     --sanitize) SANITIZE=1; shift ;;
+    --slot)    SLOT="$2"; shift 2 ;;
     -I)        EXTRA_INCLUDES+=("-I$2"); shift 2 ;;
+    -D)        EXTRA_DEFINES+=("-D$2"); shift 2 ;;
     -o)        OUT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's|^# \{0,1\}||'; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0" | sed 's|^# \{0,1\}||'; exit 0 ;;
     *)         SRC="$1"; shift ;;
   esac
 done
 
 [[ -n "$SRC" && -f "$SRC" ]] || { echo "error: no kernel source given" >&2; exit 2; }
+[[ "$SLOT" =~ ^[0-9]+$ ]] || {
+  echo "error: --slot takes a non-negative integer, got '$SLOT'" >&2; exit 2; }
 [[ -n "$GRXGPU" && -f "$GRXGPU/VX_config.toml" ]] || {
   echo "error: --grxgpu must point at a grxgpu checkout" >&2; exit 2; }
 OUT="${OUT:-${SRC%.*}.vxbin}"
@@ -98,10 +122,11 @@ for feature in EXT_TCU_ENABLED EXT_DXA_ENABLED TCU_FP16_ENABLED TCU_WGMMA_ENABLE
 done
 
 if [[ "$XLEN" == "64" ]]; then
-  ARCH=(-march=rv64imafd -mabi=lp64d); STARTUP_ADDR=0x180000000
+  ARCH=(-march=rv64imafd -mabi=lp64d); MODULE_BASE=0x180000000; STACK_BASE=0x1FFFF0000
 else
-  ARCH=(-march=rv32imaf  -mabi=ilp32f); STARTUP_ADDR=0x80000000
+  ARCH=(-march=rv32imaf  -mabi=ilp32f); MODULE_BASE=0x80000000;  STACK_BASE=0xFFFF0000
 fi
+STARTUP_ADDR=$(( MODULE_BASE + SLOT * SLOT_SIZE ))
 
 # Flags every device translation unit here shares, so the sanitizer runtime is
 # built for exactly the machine the kernel is built for.
@@ -118,6 +143,7 @@ COMMON=(
   -I"$GRXGPU/sw/kernel/include" -I"$BUILD/sw" -I"$BUILD/hw" -I"$GRXGPU/sw/common"
   "${EXTRA_INCLUDES[@]+"${EXTRA_INCLUDES[@]}"}"
   -DNDEBUG -D__VORTEX__ -DKMU_ENABLE $XCONFIGS
+  "${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"}"
 )
 
 # --sanitize: instrument the kernel for grx-sanitize.
@@ -190,6 +216,101 @@ echo "==> compiling $(basename "$SRC") with VOLT$LABEL"
 echo "==> packaging .vxbin"
 OBJCOPY="$LLVM/bin/llvm-objcopy" \
   python3 "$GRXGPU/sw/kernel/scripts/vxbin.py" "${OUT%.vxbin}.elf" "$OUT"
+
+echo "==> placement"
+# Read the packed header back -- [min_vma:u64][max_vma:u64] -- instead of
+# trusting the flag that was passed. Trusting it would miss the case this check
+# exists for: a --defsym that did not take effect, or an image that grew past
+# its slot without anyone noticing.
+vxbin_u64() {
+  od -An -tu8 -N16 "$OUT" | tr -s ' \r\n' ' ' | sed 's/^ *//; s/ *$//' \
+    | cut -d' ' -f"$1"
+}
+MIN_VMA="$(vxbin_u64 1)"
+MAX_VMA="$(vxbin_u64 2)"
+if [[ -z "$MIN_VMA" || -z "$MAX_VMA" ]] || (( MAX_VMA <= MIN_VMA )); then
+  echo "error: $OUT has no usable address header (min='$MIN_VMA' max='$MAX_VMA')" >&2
+  exit 1
+fi
+IMAGE_BYTES=$(( MAX_VMA - MIN_VMA ))
+
+# The stack floor. The kernel takes sp from VX_MEM_STACK_BASE_ADDR and walks one
+# 8 KiB image per hart down from it, so everything below that base minus the
+# hart images belongs to running launches. Read the configured VX_types.h when
+# the build has one, so this follows the configuration the kernel was compiled
+# against rather than a copy of the memory map kept here.
+STACK_LOG2=13
+STACK_FROM_HDR=""
+if [[ -f "$BUILD/sw/VX_types.h" ]]; then
+  STACK_FROM_HDR="$(sed -n 's/^#define VX_MEM_STACK_BASE_ADDR[[:space:]]\{1,\}\([0-9]\{1,\}\).*/\1/p' \
+    "$BUILD/sw/VX_types.h" | tail -1)"
+  STACK_LOG2="$(sed -n 's/^#define VX_MEM_STACK_LOG2_SIZE[[:space:]]\{1,\}\([0-9]\{1,\}\).*/\1/p' \
+    "$BUILD/sw/VX_types.h" | tail -1)"
+  STACK_LOG2="${STACK_LOG2:-13}"
+fi
+STACK_BASE="${STACK_FROM_HDR:-$STACK_BASE}"
+
+# The hart count is what turns the stack base into a floor. A configuration
+# without it cannot answer, and says so rather than guessing.
+cfgval() { printf '%s\n' $XCONFIGS | sed -n "s/^-DVX_CFG_$1=//p" | tail -1; }
+CL="$(cfgval NUM_CLUSTERS)"; CORES="$(cfgval NUM_CORES)"
+WARPS="$(cfgval NUM_WARPS)"; THREADS="$(cfgval NUM_THREADS)"
+STACK_FLOOR=""; HARTS=""
+if [[ "$CL" =~ ^[0-9]+$ && "$CORES" =~ ^[0-9]+$ && \
+      "$WARPS" =~ ^[0-9]+$ && "$THREADS" =~ ^[0-9]+$ ]]; then
+  HARTS=$(( CL * CORES * WARPS * THREADS ))
+  STACK_FLOOR=$(( STACK_BASE - (HARTS << STACK_LOG2) ))
+fi
+
+printf '    slot                 %s of %s bytes\n' "$SLOT" "$SLOT_SIZE"
+printf '    link base            %s\n' "$(printf '0x%x' "$STARTUP_ADDR")"
+printf '    image                %s..%s (%s bytes of a %s-byte slot)\n' \
+  "$(printf '0x%x' "$MIN_VMA")" "$(printf '0x%x' "$MAX_VMA")" "$IMAGE_BYTES" \
+  "$SLOT_SIZE"
+if [[ -n "$STACK_FLOOR" ]]; then
+  printf '    stack floor          %s (%s harts x %s bytes below %s)\n' \
+    "$(printf '0x%x' "$STACK_FLOOR")" "$HARTS" "$(( 1 << STACK_LOG2 ))" \
+    "$(printf '0x%x' "$STACK_BASE")"
+  printf '    slots below floor    %s\n' \
+    "$(( (STACK_FLOOR - MODULE_BASE) / SLOT_SIZE ))"
+else
+  printf '    stack floor          not derived: no NUM_* in the device configuration.\n'
+  printf '                         Checked against the stack base %s only.\n' \
+    "$(printf '0x%x' "$STACK_BASE")"
+fi
+
+PLACEMENT_OK=1
+if (( MIN_VMA != STARTUP_ADDR )); then
+  echo "error: the image links at $(printf '0x%x' "$MIN_VMA"), not at the requested" \
+       "$(printf '0x%x' "$STARTUP_ADDR")." >&2
+  echo "       The loader maps an image where its header says and does not relocate," >&2
+  echo "       so this file would land where it was not linked." >&2
+  PLACEMENT_OK=0
+fi
+if (( IMAGE_BYTES > SLOT_SIZE )); then
+  echo "error: the image is $IMAGE_BYTES bytes and a slot is $SLOT_SIZE." >&2
+  echo "       Two images that overrun their slots overlap at load time; refusing" >&2
+  echo "       here is what moves that failure into the build. Split the kernels or" >&2
+  echo "       raise SLOT_SIZE, and keep the slots clear of the stack floor." >&2
+  PLACEMENT_OK=0
+fi
+if [[ -z "$STACK_FLOOR" ]] && (( MAX_VMA > STACK_BASE )); then
+  echo "error: the image ends at $(printf '0x%x' "$MAX_VMA"), past the stack base" \
+       "$(printf '0x%x' "$STACK_BASE")." >&2
+  echo "       The hart count could not be derived, so the stack floor is unknown and" >&2
+  echo "       this is the only bound available. Fix the device configuration or use" >&2
+  echo "       a lower slot." >&2
+  PLACEMENT_OK=0
+fi
+if [[ -n "$STACK_FLOOR" ]] && (( MAX_VMA > STACK_FLOOR )); then
+  echo "error: the image ends at $(printf '0x%x' "$MAX_VMA"), past the stack floor" \
+       "$(printf '0x%x' "$STACK_FLOOR")." >&2
+  echo "       The per-hart stacks descend from $(printf '0x%x' "$STACK_BASE"), and" >&2
+  echo "       nothing in the driver fences them off: the image would be accepted" >&2
+  echo "       and then overwritten by the next launch's stack. Use a lower slot." >&2
+  PLACEMENT_OK=0
+fi
+[[ "$PLACEMENT_OK" == "1" ]] || exit 1
 
 echo "==> entry points"
 "$LLVM/bin/llvm-nm" "${OUT%.vxbin}.elf" | grep '__vx_kentry_' | sed 's/^/    /'

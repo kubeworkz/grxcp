@@ -742,19 +742,22 @@ fi
 echo
 echo "==> CROSS-LIBRARY GATE: grxBLAS and grxDNN in one process"
 # The claim: a program can call two GRXCP libraries and both find their kernels.
-# It is not free. Every .vxbin links at STARTUP_ADDR, so the device holds one
-# module at a time (cuda_mapping.md 7.13), and the two libraries do not know
-# about each other -- each just calls grxModuleLoad.
+# It is not free at ONE address. The loader maps an image at the min_vma its
+# header carries and never relocates, so two images need two address ranges
+# (cuda_mapping.md 7.13). The two libraries do not know about each other -- each
+# just calls grxModuleLoad -- and neither chooses a base, so both would land at
+# slot 0 and the second would be refused. The combined image is how they share
+# one.
 #
 # Run TWICE, because passing once only shows that something works:
 #
 #   POSITIVE  the combined image, where both libraries must succeed, the numbers
 #             must be right on both sides of the other library's call, and both
 #             must report the SAME file.
-#   NEGATIVE  a directory holding two SEPARATE per-library images and no
-#             combined one, where the run MUST fail. That is the configuration
-#             the shared image exists to prevent, and if it passes then this
-#             gate is measuring nothing.
+#   NEGATIVE  two per-library images built into slot 0 on purpose, so they
+#             collide, where the run MUST fail with an address overlap. The base
+#             is the only thing under test: the same two images at different
+#             slots are the configuration the gate below proves works.
 if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   $CXX $CXXFLAGS -I"$ROOT/tests/unit" \
     -c "$ROOT/tests/libs/test_libs_together.cpp" -o "$BUILD/test_libs_together.o"
@@ -770,21 +773,24 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/test_libs_together" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 
-  echo "--- negative control: two separate images, which must NOT work"
+  echo "--- negative control: two per-library images at ONE base, must NOT work"
   split="$BUILD/split_images"
   rm -rf "$split"; mkdir -p "$split"
+  # --slot 0 is the collision, written out rather than inherited: grxblas's
+  # image above was built with no --slot, which is also slot 0. Two images that
+  # differ in bytes but not in address cannot both be mapped.
   "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
-    "$ROOT/src/libs/grxdnn/kernels/all.cpp" \
+    --slot 0 "$ROOT/src/libs/grxdnn/kernels/all.cpp" \
     -o "$split/grxdnn_kernels.vxbin" >/dev/null
   cp "$BUILD/grxblas_kernels.vxbin" "$split/"
   # No grxlibs_kernels.vxbin here on purpose; that absence IS the control.
   if GRXBLAS_KERNEL_PATH="$split" GRXDNN_KERNEL_PATH="$split" \
      "$BUILD/test_libs_together" > "$split/control.log" 2>&1; then
-    echo "FAIL  two separate images loaded fine, so the positive result above"
-    echo "      is not evidence for the shared image. Either the one-module"
-    echo "      constraint (cuda_mapping.md 7.13) has been lifted -- in which"
-    echo "      case say so there and delete this control -- or the gate is"
-    echo "      not loading what it thinks it is."
+    echo "FAIL  two images at one base both loaded, so the positive result above"
+    echo "      is not evidence for the shared image. Either the loader learned"
+    echo "      to relocate -- in which case say so in cuda_mapping.md 7.13 and"
+    echo "      rebuild this control around what it does now -- or the second"
+    echo "      grxModuleLoad is not happening at all."
     tail -12 "$split/control.log" | sed 's/^/        /'
     exit 1
   elif grep -q "address range overlaps" "$split/control.log"; then
@@ -794,6 +800,66 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     echo "      Expected an address overlap from the second grxModuleLoad."
     tail -12 "$split/control.log" | sed 's/^/        /'
     exit 1
+  fi
+
+  echo
+  echo "==> TWO-MODULE GATE: one kernel, two images, two bases (7.13, Z1)"
+  # cuda_mapping.md 7.13 and Z1 of docs/designs/zluda_investigation_plan.md.
+  # The positive this gate exists for: two images of one kernel, linked into
+  # different slots, both resident in one process and launched interleaved.
+  #
+  # The two builds differ by a constant, because two images of the same code
+  # would produce the same numbers and a test that loaded the wrong one -- or
+  # lost the first to the second's load -- would pass on correct-looking
+  # arithmetic. With different constants the numbers name the image that ran.
+  #
+  # The negative below is the same binary with the same two builds at ONE base,
+  # so the only thing that differs between the two runs is --slot. That is what
+  # makes the positive evidence about bases rather than about anything else.
+  $CXX $CXXFLAGS -c "$ROOT/tests/libs/test_two_modules.cpp" \
+    -o "$BUILD/test_two_modules.o"
+  $CXX "${OBJS[@]}" "$BUILD/test_two_modules.o" $LIBS \
+    -o "$BUILD/test_two_modules"
+
+  build_slotted() {   # <slot> <scale> <bias> <output>
+    "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
+      --slot "$1" -D "TWOMOD_SCALE=$2" -D "TWOMOD_BIAS=$3" \
+      "$ROOT/tests/libs/two_modules_kernel.cpp" -o "$4" >/dev/null
+  }
+  build_slotted 0 2 0 "$BUILD/two_modules_a.vxbin"
+  build_slotted 1 3 5 "$BUILD/two_modules_b.vxbin"
+
+  echo "--- positive: slots 0 and 1, interleaved"
+  # Skip on 77, same capture form as the gate above and for the same reason.
+  rc=0
+  "$BUILD/test_two_modules" "$BUILD/two_modules_a.vxbin" \
+    "$BUILD/two_modules_b.vxbin" || rc=$?
+
+  if [[ $rc -eq 77 ]]; then
+    echo "  SKIPPED: no device, or the two images were not built"
+  else
+    [[ $rc -eq 0 ]] || exit $rc
+
+    echo "--- negative control: both builds at slot 0, must NOT work"
+    build_slotted 0 3 5 "$BUILD/two_modules_b_slot0.vxbin"
+    collide="$BUILD/two_modules_collide.log"
+    if "$BUILD/test_two_modules" "$BUILD/two_modules_a.vxbin" \
+         "$BUILD/two_modules_b_slot0.vxbin" > "$collide" 2>&1; then
+      echo "FAIL  two images at one base both loaded, so the positive above"
+      echo "      proves nothing about bases. Either the loader learned to"
+      echo "      relocate (say so in cuda_mapping.md 7.13 and rebuild this"
+      echo "      control around what it does now) or the second load is not"
+      echo "      happening."
+      tail -12 "$collide" | sed 's/^/        /'
+      exit 1
+    elif grep -q "address range overlaps" "$collide"; then
+      echo "  ok    refused with an address overlap, which is the stated cause"
+    else
+      echo "FAIL  refused, but not for the reason this gate claims."
+      echo "      Expected an address overlap from the second grxModuleLoad."
+      tail -12 "$collide" | sed 's/^/        /'
+      exit 1
+    fi
   fi
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
