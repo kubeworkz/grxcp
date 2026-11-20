@@ -565,6 +565,14 @@ GRXCP subsystems it implements.
 | `GRX_CAP_GEMM` | yes (TCU) | yes (systolic array, INT8→INT32 today) |
 | `GRX_CAP_UNIFIED_ADDRESSING` | with VM | later, via the planned CHI coherent port + SVM |
 
+The profile says which subsystems a device implements; it is not what grxBLAS
+routes on. Routing keys on two things: the current device's type, which names
+the engine, and the operand types, which decide whether that engine takes the
+call. int8 is the only pairing the NPU and the PTA tile accept; the GPU tensor
+unit takes fp16 in with fp32 out, and int8 as well where the device was built
+for it. `GRX_CAP_GEMM` is set on all three devices, so it cannot make that
+choice, and nothing in `src/` reads it.
+
 Consequences, decided now so the NPU can be added without an API break:
 
 - `grxSetDevice(npu)` followed by `grxLaunchKernel` returns
@@ -572,8 +580,8 @@ Consequences, decided now so the NPU can be added without an API break:
 - **grxBLAS is the NPU's real entry point.** `grxblasGemmEx` on an NPU
   device programs `DIM_M/N/K` + `A_BASE/B_BASE/C_BASE` and pulses `CTRL.START`
   in the c930 NPU's MMIO map (`grx930/c930/doc/c930_architecture.md` §5), then
-  waits on `STATUS.DONE`. Same API, different backend — the pattern that lets
-  a library route work to whichever engine fits.
+  waits on `STATUS.DONE`. Same API, different backend, chosen by the device
+  the call runs on.
 - Peer access (`grxDeviceEnablePeerAccess`) is declared in v1 and returns
   `grxErrorNotSupported` until the NPU gains its coherent port (c930 roadmap
   step 5) or the G100 gains NVLink-class peer decode
@@ -586,7 +594,8 @@ dependencies are pinned-memory allocation and the monotonic clock.
 *A third device, 2026-10-04: the PTA chiplet.* The development board puts a
 photonic tensor chiplet in the GPU's package, and it is a device of its own here
 rather than a second engine on the GPU, for the reason the NPU is: the current
-device decides the engine, and on this device every GEMM runs on the tile
+device decides the engine, and on this device an int8 GEMM runs on the tile —
+the only pairing the tile accepts; fp16 and everything else are refused
 (`board_program_plan.md`, B9). Its profile is one bit wide.
 
 | Profile bit | PTA chiplet |
@@ -595,8 +604,9 @@ device decides the engine, and on this device every GEMM runs on the tile
 | `GRX_CAP_MEMCPY` | no — it has no memory. Its operands are its parent GPU's, `grxDeviceProp_t.parentDevice` |
 | `GRX_CAP_GEMM` | yes (INT8→INT32, on the tile; `analogGemm` says how inexact) |
 
-`grxblasGemmEx` on it takes the parent's pointers and runs on the tile. Every
-other call is refused with `grxErrorNotSupported`. There is no chiplet, and no
+`grxblasGemmEx` on it takes the parent's pointers and runs the int8 pairing on
+the tile. Every other pairing, and every other call, is refused with
+`grxErrorNotSupported`. There is no chiplet, and no
 path to one from a host, so it is enumerated only with a model attached.
 
 ---
