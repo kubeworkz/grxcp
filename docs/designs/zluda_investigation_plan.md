@@ -301,12 +301,14 @@ installing a compiler on every user's machine.
 
 ### 5.3 What Z-B ships
 
-A Rust cdylib sonamed libcublas.so.12 — the name a CUDA 12 binary records in
-DT_NEEDED — with an unversioned libcublas.so beside it for link lines. Cargo
-sets no soname, so the build passes one; a CUDA 11 binary records
-libcublas.so.11, so the same source builds a second artifact under that
-soname. One per CUDA major is not a choice: the loader looks for the name the
-binary recorded.
+A Rust cdylib sonamed libcublas.so.12, with an unversioned libcublas.so beside
+it for link lines. The soname is what the port's own binary records in
+DT_NEEDED, and what the loader looks for afterwards; Cargo sets none, so the
+build passes one. A port whose link line asks for the CUDA 11 name (some build
+systems pin it) needs libcublas.so.11 beside it; that is the same source, built
+again. Each build's cublasGetVersion_v2 reports the major in its own soname —
+12.x on .12, 11.x on .11 — so a .11 artifact does not advertise the .12
+surface.
 
 The exports are the classic cuBLAS entry points: those grxBLAS can answer
 forward, and the rest exist to refuse by name. The forwarded ones:
@@ -319,7 +321,7 @@ forward, and the rest exist to refuse by name. The forwarded ones:
 | cublasSgemmStridedBatched | grxblasSgemmStridedBatched |
 | cublasGemmEx | grxblasSgemm or grxblasGemmEx, by type |
 | cublasSgemv_v2, cublasSaxpy_v2, cublasSscal_v2 | grxblasSgemv, grxblasSaxpy, grxblasSscal |
-| cublasGetVersion_v2, cublasGetStatusString | the emulated version, the shim's strings |
+| cublasGetVersion_v2, cublasGetStatusString | the major its soname carries, the shim's strings |
 
 cublasGemmEx is the one that does not map one-to-one. grxblasGemmEx accepts
 only fp16 in with fp32 out, and int8 in with int32 out where the device's
