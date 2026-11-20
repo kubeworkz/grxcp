@@ -1,6 +1,7 @@
 # GRXCP — GRX Compute Platform Architecture
 
-**Status:** Design specification (pre-implementation).
+**Status:** Design specification, implemented in part. The runtime, tools and
+grxBLAS v1 are built through phase 3; later phases are in part.
 **Scope:** the full CUDA-class compute software platform for the **GRX-G100**
 GPU and the **GRX930** host SoC — layer model, API surface, kernel ABI,
 compilation model, memory model, device model, libraries, and tools.
