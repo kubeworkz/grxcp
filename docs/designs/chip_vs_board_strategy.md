@@ -235,12 +235,12 @@ A matmul is only worth offloading if:
 PTA speedup > electro-optical conversion + data marshalling + synchronization overhead
 ```
 
-For small matrices, the DAC/ADC, optical modulation, photodetection, and digital correction can easily dominate. For high-precision training, the PTA simply cannot match the numerical fidelity of GPU tensor cores. So the compiler/runtime needs a **cost model** that dispatches each matmul to the right engine.
+For small matrices, the DAC/ADC, optical modulation, photodetection, and digital correction can easily dominate. For high-precision training, the PTA simply cannot match the numerical fidelity of GPU tensor cores. So the compiler/runtime needs a **cost model** that says which engine each matmul is worth sending to. In grxcp that is the board plan's S3 model, [`pta_dispatch.py`](pta_dispatch.py) — advice to whoever sets the device, not a switch inside grxBLAS, which routes on the current device's type and the operand types and never reads it.
 
 ### What this means for our architecture
 
 - **First board**: Keep the GPU’s tensor cores. The PTA is a co-processor, not a replacement.
-- **Software**: We need a unified compiler/runtime (e.g., MLIR-based) that recognizes matmul patterns and routes them to PTA, GPU, or NPU based on shape, precision, and data locality.
+- **Software**: We need a unified compiler/runtime (e.g., MLIR-based) that recognizes matmul patterns and says which of PTA, GPU, or NPU each is worth running on, based on shape, precision, and data locality — advice to the device's caller, not an automatic router.
 - **Interconnect**: CXL connects the CPU and GPU packages; UCIe mainband carries GPU↔EIC tensor data, with the optical segment confined to the EIC/PIC path. The GPU CXL.io BAR is the planned PTA register interface, but its forwarding route across UCIe to the EIC remains an open interface detail. The PTA also needs a digital fallback path for correctness and calibration.
 - **Later revisions**: If the PTA proves itself on inference workloads, we could reduce tensor-core area in a future GPU revision and lean harder on photonics. But that’s a second-generation decision, not a first-board one.
 
