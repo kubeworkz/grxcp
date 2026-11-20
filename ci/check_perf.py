@@ -309,6 +309,60 @@ def controls(docs):
     return ok, lines
 
 
+TILING_BASE = "2d  (2x2)"          # the label attn_gemm_tiles.cpp writes
+WIDE_TILINGS = ("4x2", "4x4")
+
+
+def attn_tiles_control(doc):
+    """Wide tiles must never beat the 2x2 tile, and every row must be correct.
+
+    A relation between rows, not a level to hold: the bench exists to test
+    whether a wider tile is ever worth taking, so its cycle counts are not
+    goldens -- a kernel improvement would move them all and say nothing about
+    the claim. The claim is what is checked here.
+    """
+    lines, ok, compared = [], True, 0
+    cells = {}
+    for r in doc["rows"]:
+        cells.setdefault((r["seq"], r["gemm"]), {})[r["tiling"]] = r
+
+    for (seq, gemm), rows in sorted(cells.items()):
+        for tiling, r in sorted(rows.items()):
+            if not r["correct"]:
+                lines.append(f"  FAIL  {tiling} is wrong at S={seq} {gemm}.")
+                ok = False
+        base = rows.get(TILING_BASE)
+        for wide in WIDE_TILINGS:
+            r = rows.get(wide)
+            if r is None:
+                continue
+            compared += 1
+            if base is None:
+                lines.append(
+                    f"  FAIL  {wide} ran at S={seq} {gemm} without the 2x2"
+                    " tile, so there is nothing to compare it to."
+                )
+                ok = False
+            elif r["span"] < base["span"]:
+                lines.append(
+                    f"  FAIL  {wide} beat the 2x2 tile at S={seq} {gemm}: "
+                    f"{r['span']} < {base['span']} cycles."
+                )
+                ok = False
+
+    if compared == 0:
+        lines.append(
+            "  FAIL  no wide tiling ran, so nothing tested the claim that none"
+            " beats the 2x2 tile."
+        )
+        ok = False
+    if ok:
+        lines.append(
+            "  ok    no wide tiling beats the 2x2 tile, and every tiling agrees"
+        )
+    return ok, lines
+
+
 def run(results_dir, regenerate, baselines=None):
     # baselines is a parameter, not the constant, so the self-test can point it
     # at an empty directory. The first version read the constant: once real
@@ -377,6 +431,18 @@ def run(results_dir, regenerate, baselines=None):
             print(line)
         if not ok:
             rc = 1
+        tpath = results_dir / "perf_attn_tiles.json"
+        if not tpath.exists():
+            print("  FAIL  perf_attn_tiles.json is missing,")
+            print("        so the tiling claim was not checked.")
+            print("        A gate does not pass what it could not test.")
+            rc = 1
+        else:
+            ok, lines = attn_tiles_control(json.loads(tpath.read_text()))
+            for line in lines:
+                print(line)
+            if not ok:
+                rc = 1
 
     if regenerate:
         print("  baselines rewritten. REVIEW THE DIFF -- that is the whole")
@@ -389,6 +455,19 @@ def run(results_dir, regenerate, baselines=None):
 # --------------------------------------------------------------------------
 # Self-test. Runs with no device and no results, so tier 1 can check the
 # comparator's logic even though only tier 2 can produce real numbers.
+
+def _tiles_doc(wide_span=1200, correct=True):
+    rows = []
+    for seq in (8, 64):
+        for gemm in ("scores", "out"):
+            rows.append({"seq": seq, "gemm": gemm, "tiling": "naive",
+                         "span": 2000, "warps": 8, "correct": True})
+            for tiling, span in (("2d  (2x2)", 1000), ("4x2", wide_span),
+                                 ("4x4", wide_span + 100)):
+                rows.append({"seq": seq, "gemm": gemm, "tiling": tiling,
+                             "span": span, "warps": 4, "correct": correct})
+    return {"bench": "attn_gemm_tiles", "rows": rows}
+
 
 def _doc(total=1000, attn=100, name="attention (2 GEMMs+mask+softmax)",
          device=None, config=None):
@@ -472,6 +551,33 @@ def self_test():
     bad, _ = controls({"perf_block_rb.json": rb, "perf_block_naive.json": naive})
     check("identical kernels under two labels fail the control", bad, False)
 
+    # The tiling control: the rows are a comparison between kernels, so what
+    # is pinned is the relation, not the cycles.
+    good, _ = attn_tiles_control(_tiles_doc())
+    check("wide tiles no faster than 2x2 pass the tiling control", good, True)
+    bad, lines = attn_tiles_control(_tiles_doc(wide_span=900))
+    check("a wide tile that beats 2x2 fails it", bad, False)
+    check(
+        "and says which tile and cell",
+        any("4x2 beat the 2x2 tile at S=8 scores" in x for x in lines),
+        True,
+    )
+    bad, lines = attn_tiles_control(_tiles_doc(correct=False))
+    check("a tiling that disagrees with the reference fails it", bad, False)
+    check("and names the tiling", any("is wrong at" in x for x in lines), True)
+    no_base = _tiles_doc()
+    no_base["rows"] = [
+        r for r in no_base["rows"]
+        if not (r["seq"] == 8 and r["gemm"] == "scores"
+                and r["tiling"] == "2d  (2x2)")
+    ]
+    bad, _ = attn_tiles_control(no_base)
+    check("a wide tile with no 2x2 row fails it", bad, False)
+    no_wide = _tiles_doc()
+    no_wide["rows"] = [r for r in no_wide["rows"] if r["tiling"] == "naive"]
+    bad, _ = attn_tiles_control(no_wide)
+    check("a run where no wide tile ran fails it", bad, False)
+
     # And the whole path, over files, including the missing-baseline case.
     with tempfile.TemporaryDirectory() as tmp:
         d = pathlib.Path(tmp)
@@ -484,6 +590,11 @@ def self_test():
         check(
             "and says which file is missing",
             "no baseline" in captured.getvalue(),
+            True,
+        )
+        check(
+            "and that the tiling claim went unchecked",
+            "perf_attn_tiles.json is missing" in captured.getvalue(),
             True,
         )
 
