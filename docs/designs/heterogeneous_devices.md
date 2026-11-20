@@ -73,7 +73,7 @@ generality is more expensive than no layer, because the next person believes it.
 
 ---
 
-## 3. The seam goes at the capability profile
+## 3. The seam goes at the capability guards
 
 GRXCP already has the mechanism, and it now has teeth.
 
