@@ -44,6 +44,12 @@
 - [grxcc](designs/grxcc.md) — the single-source driver: why it orchestrates
   rather than parses, where the two passes are cut, and exactly what a
   text-level rewriter cannot see
+- [Adapting ZLUDA's approach](designs/zluda_investigation_plan.md) — **an
+  investigation plan, nothing built**: what ZLUDA actually is (a PTX finalizer
+  and a driver API, not a translator), which of its parts survive a change of
+  target, the five things that decide whether the concept transfers to GRX-G100,
+  and why the GRX930 and the PTA chiplet need the library-forwarding half rather
+  than the compiler half
 
 ## Libraries
 
@@ -61,9 +67,10 @@ here, so they live where a caller cannot miss them.
 
 Both ship precompiled device kernels and both load them from **one** image,
 `grxlibs_kernels.vxbin`, built from `src/libs/kernels_all.cpp`. That is not
-packaging convenience: every `.vxbin` links at the same address, so the device
-holds one module at a time. See `designs/cuda_mapping.md` 7.13 for what that
-costs and what it took to make two libraries coexist in one process.
+packaging convenience: an image is loaded where it was linked, and both
+libraries link at the same address, so the device holds one of their modules at a
+time. See `designs/cuda_mapping.md` 7.13 for what that costs and what it took to
+make two libraries coexist in one process.
 
 ## Reports
 

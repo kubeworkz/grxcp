@@ -672,6 +672,129 @@ link address, which the toolchain already accepts as a `--defsym`. The reference
 counting stays useful either way: it is what `cuModuleLoad` does with a file
 already loaded in the context.
 
+**Investigated 2026-11-20: the loader cannot rebase, and a per-module base needs
+nothing from it.** Read from the GRX-G100 sources, not measured — nothing below
+was run on `simx` or `rtlsim`, and that limit applies to every sentence.
+
+1. **A `.vxbin` carries no relocation information.** vxbin.py packs the linked
+   ELF with `objcopy -O binary`, and link64.ld discards `.rela.*`, `.dynsym`,
+   `.dynstr`, `.dynamic` and `.interp` in its `/DISCARD/` block. On the device
+   side `Module::load_bytes` reads `min_vma` and `max_vma` from the header,
+   reserves that range, uploads the payload and zeroes the tail; it never sees
+   an ELF. So "rebase in the loader" is not a mapping change — there is nothing
+   in the file to rebase with, and the information was thrown away at link time.
+
+2. **The base is already a per-launch value.** The launch descriptor writes
+   `VX_DCR_KMU_STARTUP_ADDR0/1` from the module's `base_address()` and
+   `VX_DCR_KMU_KERNEL_ENTRY0/1` from the kernel's `pc()`, 64 bits each, once per
+   launch. Nothing between `grxModuleLoad` and the KMU assumes `STARTUP_ADDR`.
+
+Together those say the cheap answer is also the only cheap one: **an image can
+be linked at any base and loaded there, provided it was linked for that base.**
+`--defsym=STARTUP_ADDR` is a link-time decision, so the absolute addresses an
+image does contain — `.init_array` entries, since the kernel build passes
+`-DNEED_INITFINI`, and jump tables — are *correct* at that base. They are
+exactly why a load-time rebase would be expensive, and they cost nothing when
+the base is fixed before the link. The CTA prologue is base-independent for its
+own part: `la gp`, `la tp, _end` and the per-kernel `lla s11, <kernel>` stub are
+auipc-relative, the stack is the system region at `0x1FFFF0000`, and each hart's
+TLS image sits after the image's own `_end`.
+
+What it takes is bookkeeping, and all of it is in this repository:
+
+- **A base allocator, with a ceiling that the address-space size overstates.**
+  Device address space is `[0x10000, 0x200000000)` — `ALLOC_BASE_ADDR` to 8 GB —
+  with today's single image at `0x180000000`, which leaves the low 6 GB to
+  buffers. The region *above* the image base is not 2 GB of slots: the top of
+  the address space is spoken for by the stack. `VX_MEM_STACK_BASE_ADDR` is
+  `0x1FFFF0000`, so 1 MiB slots from `0x180000000` stop at **2047**, ending at
+  `0x1FFF00000` with 960 KiB to spare — not 2048, and not a round 2 GiB.
+  `MemoryAllocator::findNextAddress` fills the lowest gap, so a reserved image
+  splits the pool rather than colliding with it: allocations stop below an image
+  and resume above it.
+
+  **2047 is the count below the stack base, not the count that is safe.** The
+  per-hart stacks descend from that base rather than sitting above it:
+  `sp = VX_MEM_STACK_BASE_ADDR - hartid << VX_MEM_STACK_LOG2_SIZE`, one 8 KiB
+  image per hart, with `MHARTID` = `(core * warps + warp) * threads + thread`. On
+  the baseline configuration that is 8 clusters × 16 cores × 4 warps × 4 threads =
+  2048 harts, so 16 MiB of stack, which is the last 16 slots: **2031**, and on
+  that configuration the fit is exact with nothing left over. A slot policy has
+  to end its region at `VX_MEM_STACK_BASE_ADDR - harts × 8 KiB` and recompute per
+  configuration, because the hart count is a build-time number: a build with
+  fewer warps or threads per core moves the stack floor down and adds slots, and
+  the reverse takes them away.
+
+  Nothing in the driver fences that off, which is the reason the policy has to.
+  `global_mem_` spans `[0x10000, 0x200000000)`, and the only ranges the device
+  carves out of it are the pinned slab and the page-table region; the stack is
+  not reserved at all, so `reserve` happily accepts an image there and the next
+  launch's stack writes over it. A collision with the stack is not an overlap
+  error — it is silent corruption with a live stack on top.
+
+  Under VM the low end has its own cliff, which is a reason to keep slots high
+  rather than grow them up from the bottom: the page-table region is
+  `[0xF0000000, 0xF2000000)` — 32 MiB at 3.75 GiB — and `mem_reserve`
+  identity-maps every image through it. A 6 GiB-upward policy clears both that
+  region and the 4 GiB virtual-address cap; a policy starting low would have to
+  step around the page tables and the 256 MiB pinned slab at the allocator base.
+
+  The policy exists at build time as `--slot N` in `ci/build_kernel.sh`. The
+  runtime has no equivalent for an image that arrives at run time, which is the
+  piece a CUDA front end will own: it links the module itself, so it can choose a
+  base then.
+
+- **A fit check at build time — written.** `ci/build_kernel.sh` reads `min_vma`
+  and `max_vma` back out of the packed header rather than trusting the flag it
+  passed, and refuses an image that did not link where `--slot` asked, that
+  overruns its 1 MiB slot, or that ends above the stack floor. The floor is
+  `VX_MEM_STACK_BASE_ADDR` minus one 8 KiB image per hart, with the hart count
+  taken from the same device configuration the kernel was compiled against: on
+  the baseline configuration it prints `0x1feff0000` and 2031 slots below it,
+  which is the ceiling above rather than a second opinion about it.
+
+- **A collision error that names the cause — still open.** A base collision
+  reaches the caller as `grxErrorInvalidValue` — `map_result` of
+  `VX_ERR_INVALID_VALUE` — behind a driver `printf` on stdout. That is the same
+  answer as a corrupt image, which is why this gap was first read as "the second
+  library cannot find its kernels". The new test says the right thing in its own
+  failure message and prints the `od` command that shows the two headers, but a
+  diagnostic in a test is not a diagnostic in the API.
+
+- **A rebuilt negative control — written.** `ci/run_real.sh` now builds its two
+  per-library images into slot 0 on purpose, so the cross-library control still
+  fails for the reason it names, and a new TWO-MODULE gate runs
+  `tests/libs/test_two_modules.cpp` twice: once with two builds of one kernel at
+  slots 0 and 1, which must pass with the launches interleaved and the numbers
+  gated, and once with both builds at slot 0, which must be refused with the
+  overlap. The two runs differ only in `--slot`, which is what makes the pass
+  evidence about bases. The two builds carry different `TWOMOD_SCALE` and
+  `TWOMOD_BIAS` for a reason worth keeping: two images of the same code give the
+  same numbers, so a test that lost the first image to the second's load — or
+  that ran one image twice — would pass on correct-looking arithmetic.
+
+**None of this has run.** The machine that wrote it has no device toolchain and
+no configured GRX-G100 build, so the images were never linked at a second base
+and the gate has never been executed. It is written, not passed; the Z1 exit gate
+in `docs/designs/zluda_investigation_plan.md` is what its pass would satisfy, and
+that gate is open.
+
+What it does not fix: an image built by somebody else, at a base they chose,
+cannot be moved. That is fine for our own libraries and fine for a CUDA front end
+that owns its link, and not fine for a prebuilt third-party `.vxbin`, which stays
+one-per-address until the loader learns to relocate. That is a proposal for
+`grxgpu/docs/proposals/`, and it is five changes rather than one: stop discarding
+the relocation sections, link something the loader can finish (ET_DYN or a
+partial object), carry a symbol table for entries instead of only kernel PCs,
+apply the relocations to a host copy in `Module::load_bytes` before the DMA, and
+add a base allocator inside the runtime. Worth writing down; not worth doing
+before a per-module base has been tried, because the per-module base needs none
+of it.
+
+The one thing this investigation cannot establish from source is whether the KMU
+accepts a startup PC away from `0x180000000`. The register pair is 64-bit, so the
+contract says yes; only a run on `simx` and `rtlsim` says it in fact.
+
 ### 7.14 DXA pads outer dimensions only — **HW / DOC, sharp edge**
 
 A tile that overhangs the array is padded with the descriptor's fill value
