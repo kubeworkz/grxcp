@@ -334,7 +334,16 @@ fails at load naming the library, which is the honest failure.
 
 The surface is a checked-in symbol list, compared exactly against the
 library's dynamic symbols, so a symbol cannot be added or dropped without the
-list moving with it.
+list moving with it. A symbol list is not a numerical gate, though. Each
+forwarded call runs twice on the same inputs — once through the shim, once
+against grxBLAS directly — and the output buffers must match bitwise: the shim
+may change the ABI and nothing else, and a swapped leading dimension or a
+misread transposition would pass a ULP bound while moving every element, so
+the comparison is memcmp rather than a tolerance. The statuses get their own
+test, since the two enums disagree exactly where it matters: every failing
+call is forced and its code checked against cuBLAS's, and the table must be
+total over grxblasStatus_t with the shim returning nothing outside it. Both
+run on simx and rtlsim, as every conformance test here does.
 
 What this does not buy is an unmodified CUDA binary. Z-B's streams are
 grxStream_t, and there is no cudart here to have made the cudaStream_t one
