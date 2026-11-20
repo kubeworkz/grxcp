@@ -807,6 +807,16 @@ key, so that is a separate verdict with a separate fix. And it will not run the
 benches itself: the two steps above already wrote the files, so what is gated is
 exactly what was printed.
 
+It also gates one thing that has no baseline. `tests/bench/attn_gemm_tiles.cpp`
+writes every sgemm tiling over attention's two shapes to perf_attn_tiles.json.
+Those rows compare kernels rather than hold a level, so no golden is stored for
+them. The relation is checked instead: no 4x2 or 4x4 tiling may beat the 2x2
+tile at any swept sequence length and GEMM, every recorded row must agree with
+the reference bit for bit, and a wide tile with no 2x2 row to compare against
+fails rather than passing quietly. The document itself is required — a run that
+does not write it fails the gate, because a claim that was not tested has not
+been checked.
+
 It is one of two gates here that are **deferred rather than fatal**, the phase 3
 gate being the other. Both exist because a red gate that hides the twenty
 sections after it is worse than a red gate: a moved cycle count is recorded and
