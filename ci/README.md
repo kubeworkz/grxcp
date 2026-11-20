@@ -777,8 +777,9 @@ excluded here for tile starvation, which is a consequence of the single-CTA
 workaround.
 
 The **PERF BASELINE GATE** (`ci/check_perf.py`, `ci/perf/baselines/`) compares
-196 measured cycle counts against stored golden files. AGENTS.md section 4 had
-said since the first commit that a moved number means real cycles moved, and
+270 gated metrics — 96 + 96 + 20 + 18 + 40 across the five baseline files —
+against stored golden files. AGENTS.md section 4 had said since the first
+commit that a moved number means real cycles moved, and
 `grxcp_architecture.md` section 10 listed `ci/perf/baselines/` among five
 verification gates — while no such directory existed and nothing compared any
 number to anything. The benches printed and a human was expected to remember
@@ -796,18 +797,20 @@ starts spanning two moves its cycles and its `maxLive` together, and pinning onl
 the cycles is how the last one went unnoticed for three commits.
 
 Three things it refuses to do. It will not compare across a **different device
-record** — a different core width or SM count is not a regression and not a
-pass, it is numbers about another machine, so the comparison is refused and the
-gate **fails**: a run that cannot be compared has verified nothing, and that
-outcome is never reported as a moved cycle count. It will not report a
+record or bench configuration** — a different core width, SM count or sgemm
+variant is not a regression and not a pass, it is numbers about another machine,
+or about this one built differently, so the comparison is refused and the gate
+**fails**: a run that cannot be compared has verified nothing, and that outcome
+is never reported as a moved cycle count. It will not report a
 **renamed or reordered stage** as a regression; structure is part of the metric
 key, so that is a separate verdict with a separate fix. And it will not run the
 benches itself: the two steps above already wrote the files, so what is gated is
 exactly what was printed.
 
-It is also the one gate here that is **deferred rather than fatal**. Everything
-else exits on the spot; a moved cycle count must not hide a correctness
-regression in a gate below it, so this one is recorded and re-raised at the end.
+It is one of two gates here that are **deferred rather than fatal**, the phase 3
+gate being the other. Both exist because a red gate that hides the twenty
+sections after it is worse than a red gate: a moved cycle count is recorded and
+re-raised at the end, and everything else exits on the spot.
 
 Watched failing, twice over. Planting a wasted 32-iteration loop in `dnn_gelu`
 turned it red with gelu the largest mover at **+42.3%**, five times the next
@@ -821,13 +824,16 @@ the exact value is. A band wide enough to absorb 8.7% of layout would also
 swallow a genuine 8% regression, which is the worse trade.
 
 Separately, `check_perf.py --self-test` runs in **tier 1**, where there is no
-device: it checks that a different machine is not compared *and fails the gate*,
-that one cycle of drift fails, that a renamed stage is a structural change,
-that a declared tolerance is honoured *and announced*, and that two
-configurations with identical cycles fail the naive/register-blocked control.
-Four ablations turn it red. That self-test was itself wrong once — it read the
-real baselines directory, so the day real baselines appeared its
-missing-baseline case stopped reaching the missing-baseline path.
+device: it checks that a different machine or configuration is not compared *and
+fails the gate*, that one cycle of drift fails, that a renamed stage is a
+structural change, that a declared tolerance is honoured *and announced*, and
+that two configurations with identical cycles fail the naive/register-blocked
+control. Five ablations turn it red, each run against a copy: dropping the
+refusal, dropping the sentence that says the gate fails, accepting one cycle
+of drift, calling a renamed stage a regression, and ignoring a declared
+tolerance. That self-test was itself wrong once — it read the real baselines
+directory, so the day real baselines appeared its missing-baseline case
+stopped reaching the missing-baseline path.
 
 Regenerating is `ci/check_perf.py --results build-real --regenerate`, and the
 point of it is the diff: a moved number is meant to arrive in review beside the
