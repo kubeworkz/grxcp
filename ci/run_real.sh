@@ -128,10 +128,9 @@ else
   $CXX $CXXFLAGS -I"$ROOT/tests/kernels/warp" \
     -c "$ROOT/tests/kernels/warp/main.cpp" -o "$BUILD/warp_main.o"
   $CXX "${OBJS[@]}" "$BUILD/warp_main.o" $LIBS -o "$BUILD/warp_gate"
-  if ! "$BUILD/warp_gate" "$BUILD/warp.vxbin"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/warp_gate" "$BUILD/warp.vxbin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
 
 echo
@@ -153,10 +152,9 @@ else
   $CXX $CXXFLAGS -I"$ROOT/tests/kernels/cg" \
     -c "$ROOT/tests/kernels/cg/main.cpp" -o "$BUILD/cg_main.o"
   $CXX "${OBJS[@]}" "$BUILD/cg_main.o" $LIBS -o "$BUILD/cg_gate"
-  if ! "$BUILD/cg_gate" "$BUILD/cg.vxbin"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/cg_gate" "$BUILD/cg.vxbin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
 
 echo
@@ -346,10 +344,9 @@ else
   $CXX $CXXFLAGS -I"$ROOT/tests/kernels/wmma" \
     -c "$ROOT/tests/kernels/wmma/main.cpp" -o "$BUILD/wmma_main.o"
   $CXX "${OBJS[@]}" "$BUILD/wmma_main.o" $LIBS -o "$BUILD/wmma_gate"
-  if ! "$BUILD/wmma_gate" "$BUILD/wmma.vxbin"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/wmma_gate" "$BUILD/wmma.vxbin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
 
 echo
@@ -387,10 +384,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   $CXX "${OBJS[@]}" "$BUILD/stream_overlap_main.o" $LIBS -o "$BUILD/stream_overlap"
   # The two controls inside it DO gate: if the rendezvous or the detector is
   # broken, the answer means nothing and it exits non-zero.
-  if ! "$BUILD/stream_overlap" "$BUILD/stream_overlap.vxbin" 5000 6; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/stream_overlap" "$BUILD/stream_overlap.vxbin" 5000 6 || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
@@ -409,10 +405,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   $CXX $CXXFLAGS -c "$ROOT/tests/repro/barrier_duplication/main.cpp" \
     -o "$BUILD/barrier_repro_main.o"
   $CXX "${OBJS[@]}" "$BUILD/barrier_repro_main.o" $LIBS -o "$BUILD/barrier_repro"
-  if ! "$BUILD/barrier_repro" "$BUILD/barrier_repro.vxbin"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/barrier_repro" "$BUILD/barrier_repro.vxbin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
@@ -427,10 +422,9 @@ else
   $CXX $CXXFLAGS -I"$ROOT/tests/kernels/cycles" \
     -c "$ROOT/tests/kernels/cycles/main.cpp" -o "$BUILD/cycles_main.o"
   $CXX "${OBJS[@]}" "$BUILD/cycles_main.o" $LIBS -o "$BUILD/cycles_gate"
-  if ! "$BUILD/cycles_gate" "$BUILD/cycles.vxbin"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/cycles_gate" "$BUILD/cycles.vxbin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
 
 echo
@@ -447,10 +441,9 @@ else
   $CXX $CXXFLAGS -I"$ROOT/tests/kernels/dxa" \
     -c "$ROOT/tests/kernels/dxa/main.cpp" -o "$BUILD/dxa_main.o"
   $CXX "${OBJS[@]}" "$BUILD/dxa_main.o" $LIBS -o "$BUILD/dxa_gate"
-  if ! "$BUILD/dxa_gate" "$BUILD/dxa.vxbin"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/dxa_gate" "$BUILD/dxa.vxbin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
 
 echo
@@ -478,11 +471,10 @@ else
   $CXX $CXXFLAGS -I"$ROOT/tests/kernels/texture" \
     -c "$ROOT/tests/kernels/texture/main.cpp" -o "$BUILD/texture_main.o"
   $CXX "${OBJS[@]}" "$BUILD/texture_main.o" $LIBS -o "$BUILD/texture_gate"
-  if ! "$BUILD/texture_gate" "$BUILD/texture.vxbin" \
-        "$ROOT/tests/kernels/texture/texture_ref.bin"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/texture_gate" "$BUILD/texture.vxbin" \
+        "$ROOT/tests/kernels/texture/texture_ref.bin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
 
 echo
@@ -508,10 +500,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
       -o "$BUILD/$t.o"
     $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/$t.o" $LIBS -o "$BUILD/$t"
     printf -- "--- %s\n" "$t"
-    if ! "$BUILD/$t"; then
-      rc=$?
-      [[ $rc -eq 77 ]] || exit $rc
-    fi
+    rc=0
+    "$BUILD/$t" || rc=$?
+    [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
   done
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
@@ -535,10 +526,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     -o "$BUILD/test_grxblas_rb.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/test_grxblas_rb.o" $LIBS \
     -o "$BUILD/test_grxblas_rb"
-  if ! "$BUILD/test_grxblas_rb"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/test_grxblas_rb" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
@@ -566,10 +556,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   # link on its own any more. The grxBLAS gate above built it.
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/grxdnn.o" "$BUILD/test_grxdnn.o" \
     $LIBS -o "$BUILD/test_grxdnn"
-  if ! "$BUILD/test_grxdnn"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/test_grxdnn" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
@@ -592,10 +581,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     -o "$BUILD/test_grxdnn_gelu.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/grxdnn.o" \
     "$BUILD/test_grxdnn_gelu.o" $LIBS -o "$BUILD/test_grxdnn_gelu"
-  if ! "$BUILD/test_grxdnn_gelu" "$ROOT/tests/libs/gelu_ref.bin"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/test_grxdnn_gelu" "$ROOT/tests/libs/gelu_ref.bin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
@@ -619,10 +607,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     -o "$BUILD/test_grxdnn_attn.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/grxdnn.o" \
     "$BUILD/test_grxdnn_attn.o" $LIBS -o "$BUILD/test_grxdnn_attn"
-  if ! "$BUILD/test_grxdnn_attn" "$ROOT/tests/libs/attention_ref.bin"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/test_grxdnn_attn" "$ROOT/tests/libs/attention_ref.bin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
@@ -645,10 +632,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     -o "$BUILD/test_grxdnn_block.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/grxdnn.o" \
     "$BUILD/test_grxdnn_block.o" $LIBS -o "$BUILD/test_grxdnn_block"
-  if ! "$BUILD/test_grxdnn_block" "$ROOT/tests/libs/block_ref.bin"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/test_grxdnn_block" "$ROOT/tests/libs/block_ref.bin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
@@ -675,10 +661,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   $CXX $CXXFLAGS -c "$ROOT/tests/bench/sgemm_sweep.cpp" -o "$BUILD/sgemm_sweep.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/sgemm_sweep.o" $LIBS \
     -o "$BUILD/sgemm_sweep"
-  if ! "$BUILD/sgemm_sweep"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/sgemm_sweep" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
@@ -699,10 +684,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     -o "$BUILD/block_cycles.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/grxdnn.o" \
     "$BUILD/block_cycles.o" $LIBS -o "$BUILD/block_cycles"
-  if ! "$BUILD/block_cycles" --out "$BUILD/perf_block_rb.json"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/block_cycles" --out "$BUILD/perf_block_rb.json" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 
   # The same block with the register-blocked sgemm forced off. This is the ONLY
   # bench run added for the baselines rather than reused from a step that was
@@ -712,13 +696,12 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   # anything at all -- sgemm_rb is an optional symbol lookup and falls back
   # silently, so two labels over identical cycles is a live failure mode.
   echo "--- the same block with GRXBLAS_SGEMM_NAIVE=1, for the pair"
-  if ! GRXBLAS_SGEMM_NAIVE=1 "$BUILD/block_cycles" \
-        --out "$BUILD/perf_block_naive.json" > "$BUILD/block_naive.log" 2>&1; then
-    rc=$?
-    if [[ $rc -ne 77 ]]; then
-      tail -5 "$BUILD/block_naive.log" | sed 's/^/        /'
-      exit $rc
-    fi
+  rc=0
+  GRXBLAS_SGEMM_NAIVE=1 "$BUILD/block_cycles" \
+    --out "$BUILD/perf_block_naive.json" > "$BUILD/block_naive.log" 2>&1 || rc=$?
+  if [[ $rc -ne 0 && $rc -ne 77 ]]; then
+    tail -5 "$BUILD/block_naive.log" | sed 's/^/        /'
+    exit $rc
   fi
   grep -E "TOTAL" "$BUILD/block_naive.log" | sed 's/^/     /' || true
 else
@@ -747,11 +730,10 @@ echo "==> BLOCK SGEMM IN SITU: is the kernel rule right where the GEMMs live"
 #
 # 112 seconds, measured: 19 runs of the block bench.
 if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" && -x "$BUILD/block_cycles" ]]; then
-  if ! python3 "$ROOT/ci/sweep_block_sgemm.py" --bin "$BUILD/block_cycles" \
-        --json "$BUILD/block_sgemm_flips.json"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  python3 "$ROOT/ci/sweep_block_sgemm.py" --bin "$BUILD/block_cycles" \
+        --json "$BUILD/block_sgemm_flips.json" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   echo "SKIPPED: needs --grxgpu <path>, a device toolchain in $TOOLDIR,"
   echo "         and the block bench the section above builds."
@@ -780,10 +762,13 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     "$BUILD/test_libs_together.o" $LIBS -o "$BUILD/test_libs_together"
 
   echo "--- positive: one shared image"
-  if ! "$BUILD/test_libs_together"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  # The skip-on-77 idiom in this file is `rc=0; cmd || rc=$?`, never
+  # `if ! cmd; then rc=$?`. In that branch $? is the status of the NEGATION, so
+  # it reads 0 and the test exits 0 on what was a failure -- which also skipped
+  # every gate after it. Every gate below uses the capture form for that reason.
+  rc=0
+  "$BUILD/test_libs_together" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 
   echo "--- negative control: two separate images, which must NOT work"
   split="$BUILD/split_images"
@@ -864,10 +849,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   $CXX $CXXFLAGS -c "$ROOT/tests/bench/gemm_cycles.cpp" -o "$BUILD/gemm_cycles.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/gemm_cycles.o" $LIBS \
     -o "$BUILD/sgemm_bench"
-  if ! "$BUILD/sgemm_bench" --out "$BUILD/perf_gemm.json"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || PHASE3_FAILED=1
-  fi
+  rc=0
+  "$BUILD/sgemm_bench" --out "$BUILD/perf_gemm.json" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || PHASE3_FAILED=1
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
@@ -889,10 +873,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   $CXX $CXXFLAGS -c "$ROOT/tests/bench/gemv_cycles.cpp" -o "$BUILD/gemv_cycles.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/gemv_cycles.o" $LIBS \
     -o "$BUILD/sgemv_bench"
-  if ! "$BUILD/sgemv_bench" --out "$BUILD/perf_gemv.json"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/sgemv_bench" --out "$BUILD/perf_gemv.json" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
@@ -919,10 +902,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     -o "$BUILD/attention_cycles.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/grxdnn.o" \
     "$BUILD/attention_cycles.o" $LIBS -o "$BUILD/attention_bench"
-  if ! "$BUILD/attention_bench" --out "$BUILD/perf_attn.json"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/attention_bench" --out "$BUILD/perf_attn.json" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 
   # Every sgemm tiling, on attention's two shapes, each checked against the
   # reference before its cycles are believed. This is the measurement that put
@@ -938,10 +920,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     -o "$BUILD/attn_gemm_tiles.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/attn_gemm_tiles.o" $LIBS \
     -o "$BUILD/attn_tiles_bench"
-  if ! "$BUILD/attn_tiles_bench" --out "$BUILD/perf_attn_tiles.json"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/attn_tiles_bench" --out "$BUILD/perf_attn_tiles.json" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
@@ -987,10 +968,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     --build-kernel "$ROOT/ci/build_kernel.sh" -I "$ROOT/include" \
     "$ROOT/tests/grxcc/vecadd.grx.cpp" \
     "${OBJS[@]}" $LIBS -o "$BUILD/grxcc_vecadd" >/dev/null
-  if ! "$BUILD/grxcc_vecadd"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/grxcc_vecadd" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 
   # The parser, separately from the arithmetic. A mis-lexed file fails by
   # generating mangled source rather than by computing the wrong number, so this
@@ -1001,10 +981,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     --build-kernel "$ROOT/ci/build_kernel.sh" -I "$ROOT/include" \
     "$ROOT/tests/grxcc/scopes.grx.cpp" \
     "${OBJS[@]}" $LIBS -o "$BUILD/grxcc_scopes" >/dev/null
-  if ! "$BUILD/grxcc_scopes"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/grxcc_scopes" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 
   # __launch_bounds__ and per-kernel register metadata, each against a control:
   # an unbounded twin that must accept the launch the bounded one refuses, and a
@@ -1015,10 +994,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     --build-kernel "$ROOT/ci/build_kernel.sh" -I "$ROOT/include" \
     "$ROOT/tests/grxcc/attributes.grx.cpp" \
     "${OBJS[@]}" $LIBS -o "$BUILD/grxcc_attributes" >/dev/null
-  if ! "$BUILD/grxcc_attributes" "$BUILD/vecadd.vxbin"; then
-    rc=$?
-    [[ $rc -eq 77 ]] || exit $rc
-  fi
+  rc=0
+  "$BUILD/grxcc_attributes" "$BUILD/vecadd.vxbin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 
   # Negative controls: the driver must REJECT what it cannot compile correctly
   # rather than emitting something that silently does nothing. Each of these is
