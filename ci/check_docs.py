@@ -19,8 +19,10 @@ path does. So:
   4. every bare `§7.13` or `(section 7.13)` names a section number in the
      nearest document named before it on its line, when that line names exactly
      one and the mention is not only inside a markdown link (inline,
-     reference-style or image); with no document in scope, the number must exist
-     in SOME document here;
+     reference-style or image); a short, explicit alias table binds phrases
+     such as `CPU document` and `GRXCP architecture` only when they immediately
+     precede the number; with no document in scope, the number must exist in
+     SOME document here;
   5. every markdown link carrying a `#fragment` names a heading that exists in
      the target page, by GitHub's slug rules.
 
@@ -45,6 +47,9 @@ worse than no gate:
     number exists somewhere, not necessarily where the writer meant. Bound
     failures are failures; unbound successes are printed in the unchecked count
     rather than silently counted as proof.
+  * Check 4 aliases are an explicit, source-scoped table. A phrase not in it --
+    notably bare `architecture` -- remains unbound, so a GPU architecture
+    reference cannot resolve to the core architecture document by accident.
   * A filename that appears only inside a markdown link -- inline, reference
     style, or image -- is a citation, not the subject of the sentence, so it
     does not bind a later number. The board plan's "[doc](doc.md), §4.3 and
@@ -91,6 +96,33 @@ LINK_SPAN = re.compile(
     r"|!?\[[^\]]*\]\[[^\]]*\]"
     r"|!?\[[^\]]+\]"
 )
+
+# Prose aliases for documents whose shorthand is stable enough to check. The
+# scope is the source basename; None means every document. "plan" is scoped
+# because it means different documents in the board and PTA plans, and
+# "baseline" is scoped to the handoffs that use it for the Fotonix baseline.
+# "architecture" is deliberately absent: a GPU architecture reference must not
+# resolve to the core architecture document.
+ALIASES = (
+    ("CPU document", None, "pta_cpu_integration.md"),
+    ("GPU document", None, "pta_gpu_integration.md"),
+    ("PTA plan", None, "pta_program_plan.md"),
+    ("program plan", None, "pta_program_plan.md"),
+    ("board plan", None, "board_program_plan.md"),
+    ("GRXCP architecture", None, "grxcp_architecture.md"),
+    ("plan", "board_program_plan.md", "board_program_plan.md"),
+    ("plan", "pta_chiplet_regmap.md", "board_program_plan.md"),
+    ("plan", "pta_chiplet_calibration.md", "board_program_plan.md"),
+    ("baseline", "pta_handoff_grxgpu.md", "pta_fotonix_baseline.md"),
+    ("baseline", "pta_handoff_review.md", "pta_fotonix_baseline.md"),
+)
+
+FIXTURE_ALIASES = (
+    ("CPU document", None, "c.md"),
+    ("GRXCP architecture", None, "d.md"),
+    ("plan", "a.md", "d.md"),
+)
+
 DOC_MENTION = re.compile(r"`?((?:[A-Za-z0-9_./-]*/)?[A-Za-z0-9_]+\.md)`?")
 
 # A named reference takes two forms and they need different strictness. With an
@@ -123,6 +155,29 @@ def slug(text: str) -> str:
     return s.strip("-")
 
 
+def alias_entries(doc_name, aliases):
+    """The aliases available in one source document, longest first."""
+    selected = {}
+    for phrase, scope, target in aliases:
+        if scope is None or scope == doc_name:
+            selected[phrase] = target
+    return sorted(selected.items(), key=lambda item: (-len(item[0]), item[0]))
+
+
+def alias_pattern(entries):
+    """Match an alias only when it immediately precedes a section number."""
+    if not entries:
+        return None, {}
+    alternatives = "|".join(re.escape(phrase) for phrase, _ in entries)
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9_])(?:the\s+)?(?P<phrase>" + alternatives + r")"
+        r"(?:\s+document)?(?:['’]s)?\s*[,;:]?\s*"
+        r"(?:§\s*|section\s+)(?P<num>\d+(?:\.\d+)*)",
+        re.IGNORECASE,
+    )
+    return pattern, {phrase.casefold(): target for phrase, target in entries}
+
+
 def resolves(base: pathlib.Path, target: str) -> bool:
     """Does target exist under base? Globs count if they match anything."""
     if any(c in target for c in "*?["):
@@ -133,7 +188,7 @@ def resolves(base: pathlib.Path, target: str) -> bool:
     return (base / target).exists()
 
 
-def scan(root: pathlib.Path):
+def scan(root: pathlib.Path, aliases=ALIASES):
     """Returns (docs, checked, unchecked, failures) for one tree."""
 
     def skipped(path):
@@ -162,6 +217,7 @@ def scan(root: pathlib.Path):
         "paths": 0,
         "links": 0,
         "anchors": 0,
+        "aliased": 0,
         "named": 0,
         "bound": 0,
         "bare": 0,
@@ -200,6 +256,7 @@ def scan(root: pathlib.Path):
         rel = doc.relative_to(root).as_posix()
         here = doc.parent
         text = doc.read_text(encoding="utf-8", errors="replace")
+        alias_re, alias_targets = alias_pattern(alias_entries(doc.name, aliases))
 
         fenced = False
         for lineno, line in enumerate(text.splitlines(), 1):
@@ -213,6 +270,47 @@ def scan(root: pathlib.Path):
                 continue
             if fenced:
                 continue
+
+            links = [(m.start(), m.end()) for m in LINK_SPAN.finditer(line)]
+            alias_spans = []
+            if alias_re is not None:
+                for hit in alias_re.finditer(line):
+                    if any(start <= hit.start() < end for start, end in links):
+                        continue
+                    phrase = hit.group("phrase").casefold()
+                    target_doc = by_basename.get(alias_targets[phrase])
+                    if target_doc is None or target_doc not in headings:
+                        failures.append((
+                            rel, lineno, "alias",
+                            f"unknown alias target: {hit.group('phrase')}",
+                        ))
+                        continue
+                    before = set()
+                    for m in DOC_MENTION.finditer(line, 0, hit.start()):
+                        if any(start <= m.start() < end for start, end in links):
+                            continue
+                        mentioned = named_doc(m.group(1))
+                        if mentioned is not None and mentioned in headings:
+                            before.add(mentioned)
+                    if before and target_doc not in before:
+                        note_unchecked(
+                            "ambiguous alias", rel, lineno, hit.group(0)
+                        )
+                        continue
+                    alias_spans.append((hit.start(), hit.end()))
+                    checked["aliased"] += 1
+                    num = hit.group("num")
+                    if num not in headings[target_doc]:
+                        failures.append((
+                            rel, lineno, "alias",
+                            f"{target_doc.name} §{num} "
+                            f"(alias: {hit.group('phrase')})",
+                        ))
+
+            kept = list(line)
+            for start, end in alias_spans:
+                kept[start:end] = " " * (end - start)
+            section_line = "".join(kept)
 
             # 1. backticked paths
             for target in BACKTICK_PATH.findall(line):
@@ -257,7 +355,7 @@ def scan(root: pathlib.Path):
                     note_unchecked(head, rel, lineno, target)
 
             # 3. "some_doc.md 7.13" -- checked against that document
-            for name, marked, dotted in NAMED_SECTION.findall(line):
+            for name, marked, dotted in NAMED_SECTION.findall(section_line):
                 num = marked or dotted
                 if "/" in name:
                     # Qualified: it resolves as written, or it is someone else's.
@@ -275,8 +373,9 @@ def scan(root: pathlib.Path):
 
             # 4. bare "§7.13" / "(section 7.13)", bound to a document named
             # earlier on the same line when there is exactly one.
-            masked = NAMED_SECTION.sub(lambda m: " " * len(m.group(0)), line)
-            links = [(m.start(), m.end()) for m in LINK_SPAN.finditer(line)]
+            masked = NAMED_SECTION.sub(
+                lambda m: " " * len(m.group(0)), section_line
+            )
             mentions = []
             for m in DOC_MENTION.finditer(line):
                 if any(start <= m.start() < end for start, end in links):
@@ -309,6 +408,7 @@ FIXTURE = {
     "src/real.cpp": "int main() { return 0; }\n",
     "b.md": "# B\n\n## 2. Two\n\n### 2.1 Two point one\n\n## 4. Four (more)\n",
     "c.md": "# C\n\n## 7. Seven\n",
+    "d.md": "# D\n\n## 9. Nine\n",
     "a.md": """# A
 
 Good path `src/real.cpp`, bad path `src/gone.cpp`.
@@ -324,6 +424,15 @@ Inline target [text](b.md) says §7.
 Image target ![text](b.md) says §7.
 
 b.md says §2.1 and §9.9.
+
+CPU document §7.
+CPU document §9.9.
+plan's §9.
+GRXCP architecture §9.
+GRXCP architecture §9.9.
+GPU architecture §7.
+c930 architecture document §7.
+[CPU document](c.md) says §9.
 
 ## 5. Unbound
 
@@ -346,6 +455,8 @@ EXPECTED = {
     ("anchor", "#no-such"),
     ("section", "b.md 9.9"),
     ("bound", "b.md §9.9 (bound)"),
+    ("alias", "c.md §9.9 (alias: CPU document)"),
+    ("alias", "d.md §9.9 (alias: GRXCP architecture)"),
     ("section", "§8.8 (no document)"),
 }
 
@@ -359,7 +470,7 @@ def self_test() -> bool:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(body, encoding="utf-8")
 
-        _, checked, unchecked, failures = scan(root)
+        _, checked, unchecked, failures = scan(root, FIXTURE_ALIASES)
         got = {(kind, target) for _, _, kind, target in failures}
 
         ok = True
@@ -376,12 +487,16 @@ def self_test() -> bool:
             ("paths", 1),
             ("links", 1),
             ("anchors", 2),
+            ("aliased", 3),
             ("named", 2),
             ("bound", 2),
             ("bare", 2),
         ):
             if checked[key] < want:
-                print(f"  FAIL  self-test: only {checked[key]} {key} checked, want {want}")
+                print(
+                    f"  FAIL  self-test: only {checked[key]} {key} checked, "
+                    f"want {want}"
+                )
                 ok = False
         if "upstream" not in unchecked or "upstream/notes.md" not in unchecked:
             print("  FAIL  self-test: another repository's paths were adjudicated")
@@ -401,8 +516,9 @@ def main() -> int:
     print(f"  {len(docs)} markdown files, {sum(checked.values())} references checked")
     print(
         f"        {checked['paths']} backticked paths, {checked['links']} links, "
-        f"{checked['anchors']} anchors, {checked['named']} named sections, "
-        f"{checked['bound']} bound sections, {checked['bare']} bare sections"
+        f"{checked['anchors']} anchors, {checked['aliased']} aliased sections, "
+        f"{checked['named']} named sections, {checked['bound']} bound sections, "
+        f"{checked['bare']} bare sections"
     )
 
     unbound = unchecked.pop("unbound section", [])
@@ -437,7 +553,7 @@ def main() -> int:
         return 1
 
     print(
-        "  ok    every documented path, link, anchor and bound section "
+        "  ok    every documented path, link, anchor, alias and bound section "
         "reference resolves"
     )
     return 0

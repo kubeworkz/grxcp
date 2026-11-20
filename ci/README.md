@@ -17,13 +17,19 @@ file, resolves every inline markdown link relative to the page making it, and
 checks that a reference like `cuda_mapping.md 7.13` names a section that
 document actually has. It binds a bare `§7.13` to the document named before it
 on the same line when exactly one is named and that mention is not only inside
-a markdown link — inline, reference-style or image — and it checks each
-`#fragment` on those links against the headings of its target page. It exists
-because a sweep done by hand found six dangling references that several
-careful readings had not — a bench file renamed out from under two documents,
-three GRXGPU paths written as if they were ours, and a phase 6 exit clause
-quoting a Phase 4 target that was never set. None were wrong when written.
-Reading does not catch this; only opening the path does.
+a markdown link — inline, reference-style or image. It also binds a short
+list of prose aliases — `CPU document`, `GPU document`, `PTA plan`,
+`program plan`, `board plan`, scoped `plan` and `baseline`, and
+`GRXCP architecture` — when
+the alias is immediately before the section marker. A bare `architecture` is
+not an alias, so a GPU-architecture reference cannot bind the core
+architecture document. It checks each `#fragment` on those links against the
+headings of its target page. It exists because a sweep done by hand found six
+dangling references that several careful readings had not — a bench file
+renamed out from under two documents, three GRXGPU paths written as if they
+were ours, and a phase 6 exit clause quoting a Phase 4 target that was never
+set. None were wrong when written. Reading does not catch this; only opening
+the path does.
 
 Made mechanical, it immediately found two more. A ci/perf/baselines/\*.json tree
 was listed in `grxcp_architecture.md` section 10 as one of five verification
@@ -46,10 +52,12 @@ it on the same line and that mention is not only inside a markdown link. With
 no eligible mention, the number must exist in some document here, not
 necessarily the intended one. A filename inside an inline, reference-style or
 image link is a citation, not the subject of the sentence, so it never binds
-the number. Anchors are checked against GitHub-style heading slugs for
-same-page `#fragment` and `page.md#fragment` links; that proves the heading
-exists, not that it still says what the link promised, and duplicate-heading
-`-1` suffixes are not modelled. Bound disagreements fail the gate. Paths into
+the number. Aliases are an explicit, source-scoped list; a phrase not in it
+stays unbound rather than guessed. Anchors are checked against GitHub-style
+heading slugs for same-page `#fragment` and `page.md#fragment` links; that
+proves the heading exists, not that it still says what the link promised, and
+duplicate-heading `-1` suffixes are not modelled. Bound disagreements fail the
+gate. Paths into
 other repositories — `grxgpu/...`, `c930/...`, fragments like `hw/dpi` —
 cannot be resolved from this checkout and are counted and printed rather than
 dropped, so if `tests/` were ever deleted its seventy-odd references would move
@@ -63,7 +71,10 @@ that exists nowhere. It fails unless every planted failure is caught and no
 sound reference is reported. The fixture also cites `b.md` inside inline,
 reference-style and image links — label, alt text and target — while the
 bare `§7` exists only in another document. A filename inside a link must not
-become the antecedent, or the self-test fails.
+become the antecedent, or the self-test fails. Alias cases require a bound
+alias and a missing aliased section, and require `GPU architecture §7` and
+`c930 architecture document §7` to remain unbound while
+`GRXCP architecture §9` binds.
 
 The **CROSS-DEVICE GATE** (`tests/unit/test_cross_device.cpp`) runs the runtime
 against two devices on a machine that has one GPU. It is phase 7's device model,
