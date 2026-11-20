@@ -546,8 +546,10 @@ and not before.**
 
 ### Z4 — Library forwarding (parallel from week 1, ≈3–6 weeks)
 
-A cuBLAS-shaped entry point over grxBLAS, routed by device profile. Independent
-of every other step, valuable if all of them fail, and the same work the PTA path
+A cuBLAS-shaped entry point over grxBLAS, routed by device type and operand
+types — the NPU and the PTA tile take int8 and nothing else, the GPU's tensor
+unit takes fp16, plus int8 where it was built for it. Independent of every
+other step, valuable if all of them fail, and the same work the PTA path
 needs.
 
 **Exit gate.** A real consumer — a source port that keeps its cublas calls and
