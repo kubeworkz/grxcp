@@ -353,9 +353,13 @@ may change the ABI and nothing else, and a swapped leading dimension or a
 misread transposition would pass a ULP bound while moving every element, so
 the comparison is memcmp rather than a tolerance. The statuses get their own
 test, since the two enums disagree exactly where it matters: every failing
-call is forced and its code checked against cuBLAS's, and the table must be
-total over grxblasStatus_t with the shim returning nothing outside it. Both
-run on simx and rtlsim, as every conformance test here does.
+call is forced and its code checked against cuBLAS's, and the shim's status
+table must be total over grxblasStatus_t, with nothing outside it ever
+returned. The shim's own answers get a test too: cublasGetVersion_v2
+must report the major of the artifact it is in, so a .11 build cannot pass
+while reporting 12, and cublasGetStatusString must return a string for every
+status the shim can return. All three run on simx and rtlsim, as every
+conformance test here does.
 
 What this does not buy is an unmodified CUDA binary. Z-B's streams are
 grxStream_t, and there is no cudart here to have made the cudaStream_t one
@@ -626,8 +630,8 @@ not.
 
 ## 11. What to do first, concretely
 
-1. **Z0's census** — offline, no AMD hardware, one week. This is the only step
-   that produces a fact we do not already have.
+1. **Z0's census** — offline, no AMD hardware, one week. It is the only step
+   that measures demand rather than arguing about it.
 2. **The atomics question** to the GRX-G100 team, asked early rather than at
    phase start (the same discipline the roadmap already applies to its upstream
    dependencies): is `VX_CFG_EXT_A_ENABLED` ever on? Z1's packaging half no
