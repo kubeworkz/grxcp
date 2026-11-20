@@ -299,7 +299,7 @@ The resolution that keeps the rule intact is two gates rather than one loose one
 
 Conflating them produces a gate that is neither. Keeping them apart means a model change moves gate 2 visibly and leaves gate 1 red until the golden data is regenerated as a reviewed step — which is precisely how `ci/check_perf.py` already treats baselines.
 
-`heterogeneous_devices.md` §6 asks which engine `grxblasGemmEx` picks when both can do the work, and answers "current-device-only, because it makes the choice the caller's." A PTA c930 sharpens that: the two devices no longer compute the same function, so automatic selection would silently change a program's numerics. Current-device-only stops being the conservative default and becomes the only defensible one.
+`heterogeneous_devices.md` §6 answers that question: the current device's type names the engine and the operand types decide whether it is taken, and no control redirects a call. A PTA c930 sharpens that: the two devices no longer compute the same function, so automatic selection would silently change a program's numerics. Current-device-only stops being the conservative default and becomes the only defensible one.
 
 ---
 
