@@ -1,5 +1,11 @@
 # PTA on the CPU: a photonic tensor tile in the c930 NPU
 
+**Historical snapshot, not maintained.** This file records the design as it
+stood before phase C1; its status line and phase gates are that snapshot.
+The maintained document is
+[`designs/pta_cpu_integration.md`](designs/pta_cpu_integration.md); update
+that one, not this.
+
 **Companions:** `heterogeneous_devices.md`, `pta_gpu_integration.md`. **Source analysis:** GRX_PTA_Integration.md in this repository's `docs/`.
 
 **Status: DESIGN, nothing built.** No RTL, no model, no CSR. This document fixes what gets built, in what order, and — more importantly — what each stage is allowed to claim.

@@ -1,5 +1,11 @@
 # PTA on the GPU: where a photonic tile goes in the G100
 
+**Historical snapshot, not maintained.** This file records the design and
+staging as they stood before G1; its status line and staging section are
+that snapshot. The maintained document is
+[`designs/pta_gpu_integration.md`](designs/pta_gpu_integration.md); update
+that one, not this.
+
 **Companions:** `pta_cpu_integration.md`, `heterogeneous_devices.md`. **Source analysis:** GRX_PTA_Integration.md in this repository's `docs/`.
 
 **Status: DESIGN, staged behind the CPU path, nothing built.** This document exists now rather than later for one reason: the shared IP — the tile model and its error budget — is being written for the c930 first, and if it is written without knowing what the GPU needs it will be rewritten. Everything here is a constraint on that IP, plus the design that follows once it exists.
