@@ -421,6 +421,12 @@ Two things that forwarding must carry, and neither is optional:
   the same rule as `grxLaunchKernel` on the NPU returning
   `grxErrorNotSupported` rather than degrading.
 
+**Z-C is not in that split.** The driver shim is host-side: it replaces
+`libcuda.so` on whatever host runs the application and reaches whichever
+device the application selects. The only chip-specific part is its kernel
+path, which is the G100 PTX front end above; the rest — graphs, textures, IPC,
+MPS — are driver-level interfaces that name no particular chip.
+
 ---
 
 ## 7. The investigation, in five steps that can each fail
