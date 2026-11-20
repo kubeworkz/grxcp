@@ -107,8 +107,13 @@ struct DeviceOps {
 
 Eight entries, not thirty-three. `Job` is deliberately not "a kernel launch":
 for the GPU it carries a `vx_kernel_h` and a grid, for the NPU it carries a GEMM
-shape and three base addresses. It is a tagged union, and the tag is checked
-against the device's capability profile before dispatch.
+shape and three base addresses. It is a tagged union, and the tag names the
+kind of work, not the engine. Which engine a GEMM uses follows from the
+current device's type, and whether that engine takes the call depends on the
+operand types — `grxblasGemmEx` routes int8 to the NPU and the PTA tile and
+refuses every other pairing there. A capability bit answers neither question:
+`GRX_CAP_GEMM` is set on the GPU, the NPU and the tile alike, and says nothing
+about which types an engine accepts.
 
 Everything else — `module.cpp`, `tensormap.cpp`, `sanitize.cpp`, the DCR path,
 the MPM counters — keeps calling `vx_*` directly, unchanged, because those files
@@ -244,11 +249,17 @@ stand-ins in effect" section is the precedent for how that gets said out loud.
    concurrency. That is a legitimate implementation of the API and a misleading
    one to benchmark against — it should be reported through a device property,
    the way event timing already reports that it is a host clock.
-2. **Which engine does `grxblasGemmEx` pick when both can do the work?** §6 says
-   explicit control, not automatic magic. The default still has to be written
-   down: current-device-only is the honest one, since it makes the choice the
-   caller's and matches `grxSetDevice` semantics. *What the caller should choose
-   has a model since 2026-10-04*: the board plan's S3,
+2. **Which engine does `grxblasGemmEx` pick when both can do the work?**
+   *Answered, and more narrowly than the question assumed.* The current device
+   decides and nothing else does, by its type: a GPU device offers the tensor
+   unit, an NPU the c930, a PTA the tile. What the engine will accept is the
+   operand types: int8 is the only pairing routed to the NPU and the tile,
+   fp16 in with fp32 out is the tensor unit's, and anything else is refused
+   rather than redirected. `grxblasGetGemmEngine` reports that decision from
+   the function that makes it. There is no explicit control: the
+   `grxblasSetPreferredDevice`-style knob was declined, because a redirect is
+   invisible at the call site (`grxcp_roadmap.md` phase 7, item 5). *What
+   the caller should choose has a model since 2026-10-04*: the board plan's S3,
    [`pta_dispatch.py`](pta_dispatch.py), prices a GEMM on the PTA chiplet, the
    GPU and the NPU. It is advice to whoever sets the device. Nothing in grxBLAS
    reads it.
