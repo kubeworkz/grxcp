@@ -65,15 +65,17 @@ void fill(std::vector<float>& v, int seed) {
     v[i] = (float)(((int)((i * 37 + seed * 11) % 13)) - 6) * 0.25f;
 }
 
-// The five reachable tilings. "" is the rule's own choice, left alone.
-struct Tiling { const char* label; const char* env; };
+// The tilings this bench can force, plus the naive oracle. `id` is the identity
+// written to JSON and checked by ci/check_perf.py; `label` is for the table, so
+// renaming one must not change which row means what.
+struct Tiling { const char* id; const char* label; const char* env; };
 const Tiling kTilings[] = {
-  {"naive",     "GRXBLAS_SGEMM_NAIVE"},
-  {"rb",        "GRXBLAS_SGEMM_RB"},
-  {"2d  (2x2)", "GRXBLAS_SGEMM_2D"},
-  {"2d-i",      "GRXBLAS_SGEMM_2D_I"},
-  {"4x2",       "GRXBLAS_SGEMM_4X2"},
-  {"4x4",       "GRXBLAS_SGEMM_4X4"},
+  {"naive", "naive",     "GRXBLAS_SGEMM_NAIVE"},
+  {"rb",    "rb",        "GRXBLAS_SGEMM_RB"},
+  {"2d",    "2d  (2x2)", "GRXBLAS_SGEMM_2D"},
+  {"2d-i",  "2d-i",      "GRXBLAS_SGEMM_2D_I"},
+  {"4x2",   "4x2",       "GRXBLAS_SGEMM_4X2"},
+  {"4x4",   "4x4",       "GRXBLAS_SGEMM_4X4"},
 };
 
 void clear_forces() {
@@ -153,7 +155,7 @@ int main(int argc, char** argv) {
   const int seqs[] = {8, 16, 32, 64};
 
   struct Row {
-    int S; std::string which; std::string tiling;
+    int S; std::string which; std::string id; std::string tiling;
     uint64_t span; int warps; bool correct;
   };
   std::vector<Row> rows;
@@ -200,7 +202,7 @@ int main(int argc, char** argv) {
           continue;
         }
         grxMemcpy(ref.data(), C.p, nc * 4, grxMemcpyDefault);
-        rows.push_back({S, sh.name, "naive", sp, w, true});
+        rows.push_back({S, sh.name, "naive", "naive", sp, w, true});
       }
 
       for (int t = 1; t < (int)(sizeof(kTilings) / sizeof(kTilings[0])); ++t) {
@@ -214,7 +216,7 @@ int main(int argc, char** argv) {
         bool same = true;
         for (size_t i = 0; i < nc && same; ++i)
           if (got[i] != ref[i]) same = false;
-        rows.push_back({S, sh.name, kTilings[t].label, sp, w, same});
+        rows.push_back({S, sh.name, kTilings[t].id, kTilings[t].label, sp, w, same});
       }
     }
   }
@@ -226,7 +228,7 @@ int main(int argc, char** argv) {
     for (const char* which : {"scores", "out"}) {
       uint64_t base = 0;
       for (const Row& r : rows)
-        if (r.S == seqs[si] && r.which == which && r.tiling == "2d  (2x2)")
+        if (r.S == seqs[si] && r.which == which && r.id == "2d")
           base = r.span;
       for (const Row& r : rows) {
         if (r.S != seqs[si] || r.which != which) continue;
@@ -253,7 +255,7 @@ int main(int argc, char** argv) {
     for (const char* which : {"scores", "out"}) {
       bool found = false;
       for (const Row& r : rows)
-        if (r.S == seqs[si] && r.which == which && r.tiling == "2d  (2x2)") found = true;
+        if (r.S == seqs[si] && r.which == which && r.id == "2d") found = true;
       if (!found) have_base = false;
     }
   expect(have_base, "the 2x2 tile ran at every point, so the ratios have a base");
@@ -268,9 +270,11 @@ int main(int argc, char** argv) {
                    prop.maxWarpsPerMultiProcessor);
       std::fprintf(f, "  \"rows\": [\n");
       for (size_t i = 0; i < rows.size(); ++i)
-        std::fprintf(f, "    {\"seq\": %d, \"gemm\": \"%s\", \"tiling\": \"%s\","
-                        " \"span\": %llu, \"warps\": %d, \"correct\": %s}%s\n",
-                     rows[i].S, rows[i].which.c_str(), rows[i].tiling.c_str(),
+        std::fprintf(f, "    {\"seq\": %d, \"gemm\": \"%s\", \"id\": \"%s\","
+                        " \"tiling\": \"%s\", \"span\": %llu, \"warps\": %d,"
+                        " \"correct\": %s}%s\n",
+                     rows[i].S, rows[i].which.c_str(), rows[i].id.c_str(),
+                     rows[i].tiling.c_str(),
                      (unsigned long long)rows[i].span, rows[i].warps,
                      rows[i].correct ? "true" : "false",
                      i + 1 < rows.size() ? "," : "");

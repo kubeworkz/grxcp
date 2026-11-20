@@ -309,7 +309,9 @@ def controls(docs):
     return ok, lines
 
 
-TILING_BASE = "2d  (2x2)"          # the label attn_gemm_tiles.cpp writes
+# Ids, not labels: the label is for the table, and renaming "2d  (2x2)" must
+# not move which row is the base tile.
+TILING_BASE = "2d"
 WIDE_TILINGS = ("4x2", "4x4")
 
 
@@ -324,7 +326,7 @@ def attn_tiles_control(doc):
     lines, ok, compared = [], True, 0
     cells = {}
     for r in doc["rows"]:
-        cells.setdefault((r["seq"], r["gemm"]), {})[r["tiling"]] = r
+        cells.setdefault((r["seq"], r["gemm"]), {})[r["id"]] = r
 
     for (seq, gemm), rows in sorted(cells.items()):
         for tiling, r in sorted(rows.items()):
@@ -456,16 +458,19 @@ def run(results_dir, regenerate, baselines=None):
 # Self-test. Runs with no device and no results, so tier 1 can check the
 # comparator's logic even though only tier 2 can produce real numbers.
 
-def _tiles_doc(wide_span=1200, correct=True):
+def _tiles_doc(wide_span=1200, correct=True, base_label="2d  (2x2)"):
     rows = []
     for seq in (8, 64):
         for gemm in ("scores", "out"):
-            rows.append({"seq": seq, "gemm": gemm, "tiling": "naive",
-                         "span": 2000, "warps": 8, "correct": True})
-            for tiling, span in (("2d  (2x2)", 1000), ("4x2", wide_span),
-                                 ("4x4", wide_span + 100)):
-                rows.append({"seq": seq, "gemm": gemm, "tiling": tiling,
-                             "span": span, "warps": 4, "correct": correct})
+            rows.append({"seq": seq, "gemm": gemm, "id": "naive",
+                         "tiling": "naive", "span": 2000, "warps": 8,
+                         "correct": True})
+            for tid, label, span in (("2d", base_label, 1000),
+                                     ("4x2", "4x2", wide_span),
+                                     ("4x4", "4x4", wide_span + 100)):
+                rows.append({"seq": seq, "gemm": gemm, "id": tid,
+                             "tiling": label, "span": span, "warps": 4,
+                             "correct": correct})
     return {"bench": "attn_gemm_tiles", "rows": rows}
 
 
@@ -565,16 +570,17 @@ def self_test():
     bad, lines = attn_tiles_control(_tiles_doc(correct=False))
     check("a tiling that disagrees with the reference fails it", bad, False)
     check("and names the tiling", any("is wrong at" in x for x in lines), True)
+    renamed, _ = attn_tiles_control(_tiles_doc(base_label="2x2 (renamed)"))
+    check("a renamed base label still matches by id", renamed, True)
     no_base = _tiles_doc()
     no_base["rows"] = [
         r for r in no_base["rows"]
-        if not (r["seq"] == 8 and r["gemm"] == "scores"
-                and r["tiling"] == "2d  (2x2)")
+        if not (r["seq"] == 8 and r["gemm"] == "scores" and r["id"] == "2d")
     ]
     bad, _ = attn_tiles_control(no_base)
     check("a wide tile with no 2x2 row fails it", bad, False)
     no_wide = _tiles_doc()
-    no_wide["rows"] = [r for r in no_wide["rows"] if r["tiling"] == "naive"]
+    no_wide["rows"] = [r for r in no_wide["rows"] if r["id"] == "naive"]
     bad, _ = attn_tiles_control(no_wide)
     check("a run where no wide tile ran fails it", bad, False)
 
