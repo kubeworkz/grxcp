@@ -274,6 +274,17 @@ skew — an `LLVMContext` from one is not the other's, and the command-line
 registry is global. The fork also has to ship a C API to link against; a
 toolchain built without one makes this option unavailable rather than awkward.
 
+**Where the version comes from.** The pin this repository can read is the
+bundle revision: `ci/install_toolchain.sh` takes `--rev`, and otherwise prefers
+`TOOLCHAIN_REV` from the GRX-G100 checkout's VERSION file, falling back to
+v3.0. That names the toolchain, not the LLVM inside it, so the LLVM major.minor
+comes from the installed tree — llvm-config --version, or clang --version when
+the bundle ships no llvm-config — and the crate's `llvm-sys` feature is set
+from what it reports. Cargo resolves that feature before a build script could
+ask, so the workspace records the major it was measured against beside its
+Cargo.lock, with the TOOLCHAIN_REV it came from, and the build fails on a
+mismatch naming both versions rather than as a link error from `llvm-sys`.
+
 **Invoking VOLT as a subprocess** — emit IR, call the driver — has no ABI
 coupling and is the right shape for `grxptx`, a build-time tool that may
 assume the toolchain is installed. It is the precedent the tree already has:
