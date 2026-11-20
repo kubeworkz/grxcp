@@ -353,8 +353,14 @@ run on simx and rtlsim, as every conformance test here does.
 What this does not buy is an unmodified CUDA binary. Z-B's streams are
 grxStream_t, and there is no cudart here to have made the cudaStream_t one
 holds; the runtime surface a port uses is `grx_cuda_compat.h`, which renames at
-compile time. Z-B therefore serves a source port that keeps its cublas calls
-and links this library, not a binary drop-in — that is Z-C's job.
+compile time. Nothing in the tree declares the cublas names, so Z-B ships a
+header found as cublas_v2.h on the include path, ahead of any CUDA one: the
+same types and enumerator values, and prototypes only for the symbols the shim
+exports, so a call outside that surface fails at link, naming it. Expecting the
+port to bring NVIDIA's header instead would put the CUDA toolkit back in a
+build that has none, declaring calls this shim does not export. Z-B therefore
+serves a source port that keeps its cublas calls and links this library, not a
+binary drop-in — that is Z-C's job.
 
 ---
 
