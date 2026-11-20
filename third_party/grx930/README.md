@@ -54,8 +54,8 @@ than guessed at — one of them against our reading:
   word and the fix was a re-index. It is neither: `ADDR_CYCLE_HI` exists as a
   localparam in `c930_npu_csr.sv` and appears in no case statement, so the RTL
   has a dead register there and the shim's header had simply omitted it.
-  `c930_npu_core.sv:138` declares `logic [31:0] cycle_cnt`.
-- **Does the RTL drive `STATUS.BUSY`?** Yes. `c930_npu_csr.sv:180` reads
+  `c930_npu_core.sv:604` declares `logic [31:0] cycle_cnt`.
+- **Does the RTL drive `STATUS.BUSY`?** Yes. `c930_npu_csr.sv:1018` reads
   `{29'd0, i_error, done_latch, i_busy}`, and their Icarus run shows the core
   holding `i_busy` for 2171 cycles of a 4×4×8 GEMM. The register map was right
   and the model was wrong.

@@ -261,9 +261,9 @@ carries no divider (grx930's design note §4).
 `PTA_CAPS0` reports.** *Raised C4(a), 2026-09-24; closed against the tile
 owner's review and its test, in v0.4 of the baseline.* The bound
 `[DIN_W - B_a, DIN_W - 2]` is on the datapath's operand width. `DIN_W` is
-`PTA_CAPS0[25:20]` — grx930's field map (`c930/rtl/c930_npu_core.sv:522`), with the
+`PTA_CAPS0[25:20]` — grx930's field map (`c930/rtl/c930_npu_core.sv:524`), with the
 twin reporting its own
-(`c930/sim/npu_dpi_shim.c:94`) — and `B_a` is the activation width, `PTA_BITS[3:0]`,
+(`c930/sim/npu_dpi_shim.c:96`) — and `B_a` is the activation width, `PTA_BITS[3:0]`,
 so both bounds come out of registers already in this table and neither candidate
 fix is needed: no new read-only field for the width, no width-relative
 translation of the amplitude. What the entry was right about is worth keeping,

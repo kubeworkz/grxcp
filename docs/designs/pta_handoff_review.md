@@ -23,13 +23,13 @@ line it names after the last edit to the file it points into.
 
 `PTA_CAPS0` carries it, in the core, the shim and the driver, all at `[25:20]`:
 
-* `rtl/c930_npu_core.sv:522` (field map) and `:548` `assign o_pta_caps0 = {6'(ACC_W), 6'(DIN_W), …}`
-* `sim/npu_dpi_shim.c:94-96` — the twin reports **its own** `NPU_DIN_W`, which is the whole point of
+* `rtl/c930_npu_core.sv:524` (field map) and `:548` `assign o_pta_caps0 = {6'(ACC_W), 6'(DIN_W), …}`
+* `sim/npu_dpi_shim.c:96-98` — the twin reports **its own** `NPU_DIN_W`, which is the whole point of
   the word (the model is 4 × 4 with its own widths; `c930_soc_top` has been 8 × 8)
-* `sw/c930_npu_driver.h:119` `PTA_CAPS0_DIN_W(c) = ((c) >> 20) & 0x3F`
+* `sw/c930_npu_driver.h:121` `PTA_CAPS0_DIN_W(c) = ((c) >> 20) & 0x3F`
 
 The amplitude bound the handoff is asking about is
-`rtl/pta/c930_pta_cal.sv:221-223`:
+`rtl/pta/c930_pta_cal.sv:223-225`:
 
 ```verilog
 wire [4:0] qh = (i_quant && i_act_bits != 4'd0 && int'(i_act_bits) < DIN_W)
@@ -42,10 +42,10 @@ bound is `CAPS0` alone; the lower bound is not. "Firmware then computes the lega
 from CAPS0" is right for the ceiling and wrong for the floor, and a driver that reads only `CAPS0`
 can still pick a value the engine refuses. Both registers are already in the map, so the fix is
 still "zero map change": read `CAPS0` and `PTA_BITS`, or take the ceiling `amp = DIN_W − 2`, which
-satisfies the floor whenever `B_a ≥ 2` and is the value `sw/c930_npu_driver.h:141` names
+satisfies the floor whenever `B_a ≥ 2` and is the value `sw/c930_npu_driver.h:143` names
 `PTA_CAL_AMP_MAX`.
 
-Better than a plausible answer, our own SoC test already *measures* it. `sw/pta_test.c:147`
+Better than a plausible answer, our own SoC test already *measures* it. `sw/pta_test.c:156`
 `cal_amp_find()` still searches the way firmware would — top-down from 14, taking the first
 amplitude the engine accepts, with the refusal read from `CAL_ERR` and cleared by `MODEL_RST` — and
 T8 then asserts the search lands exactly on the CAPS0-derived ceiling (`:447`):
@@ -56,7 +56,7 @@ ok &= (cal_amp_found == (int)PTA_CAL_AMP_MAX(caps0));   /* DIN_W - 2 */
 
 So an independent search on the 16-bit SoC tile agrees with `CAPS0.DIN_W − 2`, which is the
 decode check baseline §7 is waiting on, already run. The driver derives both bounds from `CAPS0`
-(`sw/c930_npu_driver.h:138-142`).
+(`sw/c930_npu_driver.h:140-144`).
 
 Three places said the gap was still open, and they are the reason this question was asked at all.
 All three are now marked answered against the RTL and the test that pins it, each citing
@@ -71,7 +71,7 @@ grxcp's working tree on request and are the only changes we have made there.
 
 One correction to the acceptance as written: "no `CAL_ERR`, on both the bench tile and the SoC
 tile". The twin has **no calibration engine** — `NPU_CSR_PTA_CAPS2`'s cal bit is 0 for every shim
-build (`sim/npu_dpi_shim.c:115-118`, and the shim's header: "no calibration engine (`PTA_CAL_*`,
+build (`sim/npu_dpi_shim.c:117-120`, and the shim's header: "no calibration engine (`PTA_CAL_*`,
 `PTA_GAIN`, `PTA_OFFS`, `PTA_TRIM` read zero)"). On the twin `CAL_ERR` cannot be raised at all, so
 that half of the acceptance passes vacuously and proves nothing. The bench-tile half has to be run
 where the engine exists (`tb/tb_c930_npu.sv`).
@@ -80,8 +80,8 @@ where the engine exists (`tb/tb_c930_npu.sv`).
 
 **The address convention is fine and needs no change.** The handoff's `0x000`/`0x00C` are
 block-relative; our SoC window base is `0x4000_0100`, the CSR block sits at `0x100`, and
-`sw/c930_npu_driver.h:108-111` maps `PTA_REG_ID = PTA_BASE + 0x00`, `CAPS0 +0x04`, `CAPS1 +0x08`,
-`CAPS2 +0x0c` — matching `rtl/c930_npu_csr.sv:309-312` (`A_PTA_ID = 8'h40` → `0x100` … `CAPS2` →
+`sw/c930_npu_driver.h:110-113` maps `PTA_REG_ID = PTA_BASE + 0x00`, `CAPS0 +0x04`, `CAPS1 +0x08`,
+`CAPS2 +0x0c` — matching `rtl/c930_npu_csr.sv:311-314` (`A_PTA_ID = 8'h40` → `0x100` … `CAPS2` →
 `0x10C`) and baseline §4's "only the base differs per target". Worth stating out loud so nobody
 "fixes" a non-problem.
 
@@ -93,14 +93,14 @@ We ship `0x50544101` — `[31:8]` = `"PTA"`, `[7:0]` = version — asserted in e
 
 | where | value |
 |---|---|
-| `rtl/c930_npu_csr.sv:315` | `PTA_ID_VALUE = 32'h5054_4101` |
-| `sw/c930_npu_driver.h:113-115` | `PTA_ID_MAGIC 0x50544100`, `IS_PTA(id) = ((id) & 0xFFFFFF00) == 0x50544100`, `VERSION(id) = id & 0xFF` |
-| `sim/npu_dpi_shim.h:171` | `NPU_PTA_ID_VALUE 0x50544101` (the twin) |
-| `sim/test_grxcp_fixes.c:61,73` | `== 0x50544101` |
-| `sim/test_shim_pta.c:179` | `== 0x50544101` |
-| `sim/tb_soc4.cc:1204` | golden `{"PTA_ID", id, 0x50544101}` |
-| `tb/tb_c930_npu.sv:714,739` | `pta_expect(P_ID, v, 32'h5054_4101)` |
-| `sw/pta_test.c:420` | `PTA_ID_IS_PTA(id) && PTA_ID_VERSION(id) == 1` |
+| `rtl/c930_npu_csr.sv:317` | `PTA_ID_VALUE = 32'h5054_4101` |
+| `sw/c930_npu_driver.h:115-117` | `PTA_ID_MAGIC 0x50544100`, `IS_PTA(id) = ((id) & 0xFFFFFF00) == 0x50544100`, `VERSION(id) = id & 0xFF` |
+| `sim/npu_dpi_shim.h:173` | `NPU_PTA_ID_VALUE 0x50544101` (the twin) |
+| `sim/test_grxcp_fixes.c:63,75` | `== 0x50544101` |
+| `sim/test_shim_pta.c:181` | `== 0x50544101` |
+| `sim/tb_soc4.cc:1206` | golden `{"PTA_ID", id, 0x50544101}` |
+| `tb/tb_c930_npu.sv:716,741` | `pta_expect(P_ID, v, 32'h5054_4101)` |
+| `sw/pta_test.c:422` | `PTA_ID_IS_PTA(id) && PTA_ID_VERSION(id) == 1` |
 
 Those assertions are live, not aspirational: `make shim_test` (2026-10-16, wsl + `HOST_CC`) builds
 both shim tests and runs them green — `test_grxcp_fixes` **32 passed, 0 failed** with "PTA_ID is the
@@ -123,7 +123,7 @@ present; bits [28:16] reserved, zero; bits [15:0] shot rate as built in MHz."
 
 | bit | baseline §7 | ours (core / shim / driver, all three agree) |
 |---|---|---|
-| 31 | `TWIN` | `EMULATED` — model build; `npu_dpi_shim.c:117` sets `0x80000000 \| …, core computes `(PTA_BUILT != 0)` |
+| 31 | `TWIN` | `EMULATED` — model build; `npu_dpi_shim.c:119` sets `0x80000000 \| …, core computes `(PTA_BUILT != 0)` |
 | 30 | cal engine present | reserved 0 |
 | 29 | act stage present | reserved 0 |
 | 28:20 | reserved, zero | 0 |
@@ -143,7 +143,7 @@ core derives it from `PTA_BUILT != 0` — for a photonic tile that builds impair
 also read 1, so the reliable "this is a twin" discriminator is the tile-kind field (3), not bit 31.
 
 **Collision 3 — "the twin reports TWIN with the modelled rate".** The twin does set the bit we call
-`EMULATED` (`npu_dpi_shim.c:115-118`). It does **not** report a rate: it reports 0, because the
+`EMULATED` (`npu_dpi_shim.c:117-120`). It does **not** report a rate: it reports 0, because the
 emulation's shot is `PTA_TS` core cycles and the shim has no timing at all (`npu_dpi_shim.h`:
 "`PTA_TW` and `PTA_TS` read zero"). And baseline §5 rules that "a green twin run proves the digital
 architecture and the register contract — **never** device physics, photonic throughput"; §7's field
@@ -155,7 +155,7 @@ available from `PTA_TS` × clock" — or it should read "reports `TWIN` and zero
 
 ## 3. The seed pin — ready, with one thing the hash does not capture
 
-The text is verbatim as the handoff describes (`sim/pta_mnist.c:103-121`): `splitmix64` over
+The text is verbatim as the handoff describes (`sim/pta_mnist.c:351-369`): `splitmix64` over
 `((uint64_t)base << 32) | index`, high 32 bits returned, index low.
 
 **The premise is wrong for that file.** `git diff --quiet -- c930/sim/pta_mnist.c` exits 0 — it is
@@ -175,18 +175,18 @@ Recommend they cite the **blob** plus `b1a6e1b`: a rebase or cherry-pick changes
 leaves the blob alone, so the blob is what "whose text is normative" actually means.
 
 **What the hash does not capture, and will silently diverge.** The index is not the GEMM number in
-the layer. `sim/pta_mnist.c:900` declares one `uint32_t gemm = 0` per run; `tile_batch` takes it by
+the layer. `sim/pta_mnist.c:3037` declares one `uint32_t gemm = 0` per run; `tile_batch` takes it by
 pointer and consumes one index per issued tile command — the hidden layer per `(N-tile, K-tile)`
 pair (`:521`), the output layer per `N-tile` (`:544`) — **and `calibrate_bank` consumes one per
 calibration repeat from the same counter** (`:601`, inside `for (rep = 0; rep < repeats; ++rep)`),
 seeded with `gemm_seed(seed ^ 0xCA11B, i)`.
 
 **That is the harness's numbering, and it is not the tile's** — a correction to this review's own
-first reading. The tile's calibration is the engine's own: `rtl/pta/c930_pta_cal.sv:265` computes
+first reading. The tile's calibration is the engine's own: `rtl/pta/c930_pta_cal.sv:267` computes
 `PTA_CAL_SEED ^ (j * 0x9E3779B1)` with `j` the `PTA_CAL_CT` value before that calibration runs, and
-`rtl/pta/c930_ptm_c.sv:422-424` loads the streams from it for a calibration and only for a
-calibration — which is what the register at `0x0DC` (`PTA_REG_CAL_SEED`, `sw/c930_npu_driver.h:175`,
-written by `sw/pta_test.c:316`) is for, and what grxcp's regmap row says. The harness has no engine
+`rtl/pta/c930_ptm_c.sv:424-426` loads the streams from it for a calibration and only for a
+calibration — which is what the register at `0x0DC` (`PTA_REG_CAL_SEED`, `sw/c930_npu_driver.h:177`,
+written by `sw/pta_test.c:318`) is for, and what grxcp's regmap row says. The harness has no engine
 to call, so it models the probe host-side and numbers it into the run's counter; the two agree on
 the GEMM function and disagree on every calibration seed. So the normative GEMM index is *the GEMM
 commands the chiplet has seeded since the last `PTA_SEED` write, 0-based* — the chiplet's

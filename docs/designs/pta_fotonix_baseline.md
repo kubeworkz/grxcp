@@ -282,8 +282,8 @@ RTL, shim, driver header, and harness rather than prose.
 - **The `DIN_W` bound: closed without a new register.** The legal probe
   amplitude range is `[DIN_W − B_a, DIN_W − 2]`: the ceiling from
   `PTA_CAPS0[25:20]`, which is `DIN_W` (the tile owner's field map,
-  `c930/rtl/c930_npu_core.sv:522`; the twin reports its own,
-  `c930/sim/npu_dpi_shim.c:94`), the floor additionally from `PTA_BITS[3:0]`
+  `c930/rtl/c930_npu_core.sv:524`; the twin reports its own,
+  `c930/sim/npu_dpi_shim.c:96`), the floor additionally from `PTA_BITS[3:0]`
   (the activation width `B_a`) — both already in the map, and both
   decoded on the tile side (`PTA_CAPS0_DIN_W`, `PTA_CAL_AMP_MAX`,
   `PTA_CAL_AMP_MIN` in grx930's `c930/sw/c930_npu_driver.h`). The ceiling
