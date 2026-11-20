@@ -701,11 +701,13 @@ GRXCP inherits the GRX-G100 project's verification discipline, adapted:
    rate, the way the chipStar work publishes its ~36% rv32 conformance
    number rather than hiding it.
 4. **Perf baselines.** `ci/perf/baselines/`, golden JSON, never hand-edited —
-   the same rule as `grxgpu/AGENTS.md` §4. `tests/bench/gemm_cycles.cpp` and
-   `tests/bench/block_cycles.cpp` write their raw spans with `--out`, and
-   `ci/check_perf.py` compares 152 metrics against the stored files as the PERF
-   BASELINE GATE in `ci/run_real.sh`. Tolerance is **zero**, because three
-   consecutive runs of both benches were byte-identical and the kernel image
+   the same rule as `grxgpu/AGENTS.md` §4. `tests/bench/gemm_cycles.cpp`,
+   `tests/bench/block_cycles.cpp`, `tests/bench/gemv_cycles.cpp` and
+   `tests/bench/attention_cycles.cpp` write their raw spans with `--out`, and
+   `ci/check_perf.py` gates 270 metrics against the stored files as the PERF
+   BASELINE GATE in `ci/run_real.sh`: 96 + 96 + 20 + 18 + 40 across five
+   baseline files. Tolerance is **zero**, because three consecutive runs of
+   the block and GEMM benches were byte-identical and the kernel image
    rebuilds bit-identically; a moved number is a moved number. Only raw
    integers are stored — shares and speedups are derived at compare time, so no
    figure carries its own rounding, and the gate is deferred rather than fatal
