@@ -306,12 +306,11 @@ it for link lines. The soname is what the port's own binary records in
 DT_NEEDED, and what the loader looks for afterwards; Cargo sets none, so the
 build passes one. A port whose link line asks for the CUDA 11 name (some build
 systems pin it) needs libcublas.so.11 beside it; that is the same source, built
-again. Each build's cublasGetVersion_v2 reports the major in its own soname —
-12.x on .12, 11.x on .11 — so a .11 artifact does not advertise the .12
-surface.
+again.
 
-The exports are the classic cuBLAS entry points: those grxBLAS can answer
-forward, and a few the shim answers itself. The forwarded ones:
+The exports are the classic cuBLAS entry points, in two groups: those with a
+grxBLAS call behind them, and those without, which the shim answers itself. The
+first group:
 
 | cuBLAS export | grxBLAS call |
 |---|---|
@@ -321,7 +320,6 @@ forward, and a few the shim answers itself. The forwarded ones:
 | cublasSgemmStridedBatched | grxblasSgemmStridedBatched |
 | cublasGemmEx | grxblasSgemm or grxblasGemmEx, by type |
 | cublasSgemv_v2, cublasSaxpy_v2, cublasSscal_v2 | grxblasSgemv, grxblasSaxpy, grxblasSscal |
-| cublasGetVersion_v2, cublasGetStatusString | the major its soname carries, the shim's strings |
 
 cublasGemmEx is the one that does not map one-to-one. grxblasGemmEx accepts
 only fp16 in with fp32 out, and int8 in with int32 out where the device's
@@ -335,11 +333,15 @@ real data. The two status enums are not numerically equal — grxBLAS
 ALLOC_FAILED is 2 where cuBLAS is 3 — so the shim translates rather than
 casts. It links libgrxblas.so, which links libgrxrt.
 
-The rest is answered in the shim, and it is uneven rather than an absence:
-cublasSetPointerMode takes HOST and returns NOT_SUPPORTED for DEVICE, because
-grxBLAS reads scalars from host memory, and cublasSetWorkspace_v2 only
-refuses. libcublasLt is not shipped at all — the Lt surface belongs with Z-C,
-if it is built, and an absent soname fails at load naming the library, which
+The second group is the shim's own: cublasGetVersion_v2 reports the version of
+the artifact it is in (12.x on the .12 build, 11.x on .11, so a .11 build does
+not advertise the .12 surface), cublasGetStatusString returns the shim's
+strings, cublasSetPointerMode takes HOST and returns NOT_SUPPORTED for DEVICE
+because grxBLAS reads scalars from host memory, and cublasSetWorkspace_v2 only
+refuses.
+
+libcublasLt is a second library, not shipped at all — the Lt surface belongs
+with Z-C, if it is built — so an absent soname fails at load naming it, which
 is the honest failure.
 
 The surface is a checked-in symbol list, compared exactly against the
