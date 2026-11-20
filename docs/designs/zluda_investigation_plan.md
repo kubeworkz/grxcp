@@ -208,7 +208,7 @@ which is most of a transformer's tensor work. Kernel-level `mma` in PTX does not
 | | What it is | Serves | Cost (est.) | Depends on |
 |---|---|---|---|---|
 | **Z-A** | A PTX front end in the module loader: `grxModuleLoadData` accepts PTX text or a fatbin, and the Rust front end compiles whichever it is through PTX→LLVM→Vortex to a `.vxbin`, cached. The architecture's fatbin already reserves a kind for a JIT fallback. | Kernels whose PTX we are handed | 2–3 months | 4.1, 4.2 |
-| **Z-B** | Library-level forwarding only: a cuBLAS-shaped entry point over grxBLAS, linked by a source port. No PTX at all. | A ported framework's hot path; the GRX930's GEMM and the PTA tile | 3–6 weeks | nothing |
+| **Z-B** | Library-level forwarding only: a cuBLAS-shaped entry point over grxBLAS, linked by a source port. No PTX at all. | A ported framework's hot path; the GRX930's and PTA's int8 GEMM | 3–6 weeks | nothing |
 | **Z-C** | A full driver shim — `libcuda.so` replacement so an unmodified binary runs, within the surface it can export without the Dark API (§8), which no other step claims. | The whole CUDA ecosystem | 12+ months, and the entry points ZLUDA reaches through the Dark API are refused (§8) | Z-A, plus graphs, textures, IPC, MPS |
 | **Z-D** | An offline AOT converter (`grxptx`) shipped as a tool, not a runtime path. | Build-time conversion, determinism, no JIT in the product | 1–2 months after Z-A | Z-A |
 
@@ -395,17 +395,22 @@ no programmable pipeline and refuses kernel launch by design; its entry point is
    `LD_AUDIT` for one that hard-codes its library path. On a GRX930 host there is
    no NVIDIA runtime to sit under us, so this only matters for cross-development
    from an x86 workstation.
-2. **Its GEMM is reached by Z-B, not by PTX.** A ported program's cuBLAS call
-   routed to grxBLAS lands on whichever engine the device profile names — the
-   tensor unit, the NPU, or the tile. That routing already exists in the design;
-   forwarding is the only new part.
+2. **Its int8 GEMM is reached by Z-B, not by PTX.** A ported program's
+   cublasGemmEx with int8 operands is the pairing grxBLAS routes to the NPU;
+   an Sgemm call is the SIMT kernel and does not consult that decision, so fp32
+   and fp16 work does not reach this chip through the shim. The routing
+   already exists in the design; forwarding is the only new part.
 
 **PTA chiplet — the place the ZLUDA pattern fits best, precisely because it is
-the least like a GPU.** The chiplet has no memory of its own and no kernel launch
-(architecture §6): every GEMM runs on the tile, its operands are the parent GPU's,
-and `analogGemm` reports what the tile is currently set to. There is nothing for
-PTX to compile. What there *is* is exactly the pattern ZLUDA uses for cuBLAS: a
-caller written against one vendor's library, answered by another device's engine.
+the least like a GPU.** The chiplet has no memory of its own and no kernel
+launch (architecture §6): its operands are the parent GPU's, `analogGemm`
+reports what the tile is currently set to, and the tile is the only engine a
+PTA device has. There is nothing for PTX to compile. What there *is* is exactly
+the pattern ZLUDA uses for cuBLAS: a caller written against one vendor's
+library, answered by another device's engine. Through Z-B the reachable part is
+narrow: grxBLAS routes to the tile only for int8, so a forwarded fp32 or fp16
+call is refused rather than run somewhere else — no quiet fallback to the
+parent GPU.
 
 Two things that forwarding must carry, and neither is optional:
 
