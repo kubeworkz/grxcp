@@ -218,6 +218,45 @@ Note Z-D separately: for a platform whose selling point is determinism and
 replayability, an AOT converter is arguably a *better* product than a JIT, and it
 avoids putting an NVIDIA-format parser in the runtime's load path.
 
+### 5.1 What Z-A's Rust front end needs from the C++ loader
+
+The front end is a Rust `staticlib` linked into `libgrxrt`, not a cdylib loaded
+at run time: the loader already owns the device and the module's lifetime, and a
+second shared object would add an install step and a version skew for no
+benefit. A small `extern "C"` surface crosses per load — compile, taking the
+container bytes and writing the `.vxbin` through out-parameters the way the
+rest of the C API returns results, and a free for the buffer it hands back,
+since the allocator that made a buffer must be the one that releases it. Only
+C types cross: no Rust `enum`, `String` or slice, no C++ type reaches Rust,
+and any struct the boundary ever needs is a POD in `include/grx/grx_abi.h`
+with the others.
+
+The Rust side parses the container, which is what the `cuda_types` reuse in
+section 3 is for: the loader passes the bytes it was handed, not PTX it
+extracted itself.
+
+Errors are mapped at the boundary, by name, not passed through as opaque codes:
+
+- a PTX construct the finalizer does not implement is `grxErrorNotSupported` —
+  the same answer `grxLaunchKernel` gives for an absent feature, and the reason
+  a missing instruction must never be lowered into something plausible;
+- bytes that are not a well-formed image are `grxErrorInvalidKernelImage`;
+- an allocation failure is `grxErrorMemoryAllocation`;
+- anything the front end believes is its own bug is `grxErrorUnknown`, with the
+  failing stage (parse, legalise, emit) on stderr. It still returns: a wrong
+  answer is bad, and a process that dies is worse.
+
+The cache belongs to the loader, not to Rust. The loader already keys module
+identity, owns the buffer the module points at, and knows when the device or the
+driver changed; a cache inside the front end would outlive both. The front end
+holds no global state, so the loader's existing module lock stays the only lock
+and the entry point is reentrant.
+
+A panic must not unwind into the C caller. The entry point wraps its body in
+`catch_unwind` and reports a panic as `grxErrorUnknown`, so this crate's panic
+strategy stays `unwind`; with `panic = "abort"`, one malformed PTX would take
+the host process with it.
+
 ---
 
 ## 6. Per chip: G100, GRX930, PTA
