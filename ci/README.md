@@ -817,11 +817,11 @@ turned it red with gelu the largest mover at **+42.3%**, five times the next
 entry — and moved all ten other stages too, between **−6.0%** and **+8.7%**,
 with their source untouched, because the `.vxbin` relinks and every kernel's
 addresses move with it. The planted build was itself reproducible run to run,
-and reverting restored all 152 metrics to exact, so that spread is layout and
-not noise. The report therefore ranks movers by magnitude and names the largest
-on its own line: when the image changed, rank is the signal; when it did not,
-the exact value is. A band wide enough to absorb 8.7% of layout would also
-swallow a genuine 8% regression, which is the worse trade.
+and reverting restored all 152 metrics the gate then had to exact, so that
+spread is layout and not noise. The report therefore ranks movers by magnitude
+and names the largest on its own line: when the image changed, rank is the
+signal; when it did not, the exact value is. A band wide enough to absorb 8.7%
+of layout would also swallow a genuine 8% regression, which is the worse trade.
 
 Separately, `check_perf.py --self-test` runs in **tier 1**, where there is no
 device: it checks that a different machine or configuration is not compared *and
