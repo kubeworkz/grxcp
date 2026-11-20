@@ -1659,12 +1659,12 @@ transfer. `tests/libs/pta_gemm_distribution.txt` records what was measured so a
 move is printed when it happens; it is a record and not a reference, and a point
 that differs from it is reported, not failed.
 
-`heterogeneous_devices.md` §6 asks which engine `grxblasGemmEx` picks when both
-can do the work, and answers "current-device-only, because it makes the choice
-the caller's." A PTA c930 sharpens that: the two devices no longer compute the
-same function, so automatic selection would silently change a program's
-numerics. Current-device-only stops being the conservative default and becomes
-the only defensible one.
+`heterogeneous_devices.md` §6 answers that question: the current device's type
+names the engine and the operand types decide whether it is taken, and no
+control redirects a call. A PTA c930 sharpens that: the two devices no longer
+compute the same function, so automatic selection would silently change a
+program's numerics. Current-device-only stops being the conservative default
+and becomes the only defensible one.
 
 ### 7.1 The property, specified (S0)
 
