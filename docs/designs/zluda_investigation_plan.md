@@ -354,13 +354,13 @@ What this does not buy is an unmodified CUDA binary. Z-B's streams are
 grxStream_t, and there is no cudart here to have made the cudaStream_t one
 holds; the runtime surface a port uses is `grx_cuda_compat.h`, which renames at
 compile time. Nothing in the tree declares the cublas names, so Z-B ships a
-header found as cublas_v2.h on the include path, ahead of any CUDA one: the
-same types and enumerator values, and prototypes only for the symbols the shim
-exports, so a call outside that surface fails at link, naming it. Expecting the
-port to bring NVIDIA's header instead would put the CUDA toolkit back in a
-build that has none, declaring calls this shim does not export. Z-B therefore
-serves a source port that keeps its cublas calls and links this library, not a
-binary drop-in — that is Z-C's job.
+cublas_v2.h of its own for the include path: the cuBLAS types and enumerators,
+and a prototype for every symbol the library defines — the ones in the table
+above and the ones that only refuse — so a call to anything else fails at
+link, naming it. The alternative, the port bringing NVIDIA's header, puts the
+toolkit back in a build that has none and declares calls this shim does not
+export. Z-B therefore serves a source port that keeps its cublas calls and
+links this library, not a binary drop-in — that is Z-C's job.
 
 ---
 
