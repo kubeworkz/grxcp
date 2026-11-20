@@ -293,6 +293,52 @@ rather than disappears: the driver's CLI, the target triple and CPU string,
 and the IR version become the contract, and none of that can serve Z-A without
 installing a compiler on every user's machine.
 
+### 5.3 What Z-B ships
+
+A Rust cdylib with the soname libcublas.so.12, the name a CUDA 12 binary
+records in DT_NEEDED, plus an unversioned libcublas.so beside it for link
+lines. Cargo does not set a soname, so the link carries
+-Wl,-soname,libcublas.so.12; a CUDA 11 binary records libcublas.so.11, so the
+same source builds a second artifact under that soname. One per CUDA major is
+not a choice: the loader looks for the name the binary recorded.
+
+The exports are the classic cuBLAS symbols grxBLAS can answer, each calling its
+counterpart:
+
+| cuBLAS export | grxBLAS call |
+|---|---|
+| cublasCreate_v2, cublasDestroy_v2 | grxblasCreate, grxblasDestroy |
+| cublasSetStream_v2, cublasGetStream_v2 | grxblasSetStream, grxblasGetStream |
+| cublasSgemm_v2 | grxblasSgemm |
+| cublasSgemmStridedBatched | grxblasSgemmStridedBatched |
+| cublasGemmEx | grxblasGemmEx |
+| cublasSgemv_v2, cublasSaxpy_v2, cublasSscal_v2 | grxblasSgemv, grxblasSaxpy, grxblasSscal |
+| cublasGetVersion_v2, cublasGetStatusString | emulated version, grxBLAS status text |
+
+Handles are an opaque pointer around grxblasHandle_t, and the two status enums
+are not numerically equal — grxBLAS ALLOC_FAILED is 2 where cuBLAS is 3 — so
+the shim translates rather than casts, and returns NOT_INITIALIZED for a null
+handle. Both sides are column-major with the same operation codes, so op(A)
+crosses unchanged; conjugate transpose becomes transpose, which is what it
+means for real data. It links libgrxblas.so, which links libgrxrt.
+
+Everything outside the table is refused, not faked: pointer mode accepts HOST
+and returns NOT_SUPPORTED for DEVICE because grxBLAS takes host scalars,
+cublasSetWorkspace_v2 is NOT_SUPPORTED, and a bf16 GemmEx is NOT_SUPPORTED
+because grxBLAS has no path for it. libcublasLt is not shipped at all — the Lt
+surface belongs with Z-C's Dark API work, and an absent soname fails at load
+naming the library, which is the honest failure.
+
+The surface is a checked-in symbol list, and a test compares
+nm -D --defined-only against it exactly, so a symbol cannot be added or dropped
+without the list moving with it.
+
+What this does not buy is an unmodified CUDA binary. Z-B's streams are
+grxStream_t, and there is no cudart here to have made the cudaStream_t one
+holds; the runtime surface a port uses is `grx_cuda_compat.h`, which renames at
+compile time. Z-B therefore serves a source port that keeps its cublas calls
+and links this library, not a binary drop-in — that is Z-C's job.
+
 ---
 
 ## 6. Per chip: G100, GRX930, PTA
