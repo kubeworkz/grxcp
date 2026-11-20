@@ -23,8 +23,9 @@ EXACT, NOT A BAND -- and that is a measurement, not a preference.
   of the others. Planting a wasted loop in dnn_gelu and nothing else moved gelu
   +42.3% AND moved all ten other stages, between -6.0% and +8.7%, with their
   source untouched: the .vxbin relinks and every kernel's addresses move.
-  Reverting restored all 152 metrics to exact, and the planted build was itself
-  reproducible run to run, so that spread is layout and not noise.
+  Reverting restored all 152 metrics the gate then had to exact, and the
+  planted build was itself reproducible run to run, so that spread is layout
+  and not noise.
 
   The consequence is a workflow, not a tolerance. Touch a device kernel and
   expect the whole file to move; the report ranks movers by magnitude so the
@@ -207,8 +208,8 @@ def compare(name, measured, baseline):
         # else moved gelu +42.3%, and moved all ten other stages too, between
         # -6.0% and +8.7%, with their source untouched. The .vxbin is relinked
         # and every kernel's addresses move with it. Reverting restored all 152
-        # metrics to exact, and the planted build was itself reproducible run to
-        # run, so this is layout, not noise.
+        # metrics the gate then had to exact, and the planted build was itself
+        # reproducible run to run, so this is layout, not noise.
         #
         # So RANK is the signal when the image changed, and the exact value is
         # the signal when it did not. Both are true at once and the report has
