@@ -146,29 +146,28 @@ def compare(name, measured, baseline):
     """
     lines = []
 
-    # The device record first: a different core width, SM count or simulator
-    # makes these numbers about another machine, and comparing them would be a
-    # lie in either direction. The comparison is therefore refused -- and the
-    # refusal FAILS the gate, because a run that could not be compared has
-    # verified nothing. It is not a regression, and the report says so: the
-    # failure is "this gate did not run", not "cycles moved".
-    if measured.get("device") != baseline.get("device"):
-        lines.append("        measured on:  " + json.dumps(measured.get("device")))
-        lines.append("        baseline for: " + json.dumps(baseline.get("device")))
+    # A different device record or bench configuration makes these numbers
+    # describe another machine, or the same one set up differently, and
+    # comparing them would be a lie either way. Refusing the comparison FAILS
+    # the gate -- a run that could not be compared has verified nothing -- but
+    # it is not a regression, and the report says so: "this gate did not run",
+    # not "cycles moved".
+    def not_comparable():
         lines.append(
             "        the gate fails: a run that cannot be compared has verified"
             " nothing"
         )
         return "device", lines
 
+    if measured.get("device") != baseline.get("device"):
+        lines.append("        measured on:  " + json.dumps(measured.get("device")))
+        lines.append("        baseline for: " + json.dumps(baseline.get("device")))
+        return not_comparable()
+
     if measured.get("config") != baseline.get("config"):
         lines.append("        measured config:  " + json.dumps(measured.get("config")))
         lines.append("        baseline config:  " + json.dumps(baseline.get("config")))
-        lines.append(
-            "        the gate fails: a run that cannot be compared has verified"
-            " nothing"
-        )
-        return "device", lines
+        return not_comparable()
 
     m, b = flatten(measured), flatten(baseline)
     only_m, only_b = sorted(set(m) - set(b)), sorted(set(b) - set(m))
@@ -429,10 +428,14 @@ def self_test():
         any("the gate fails" in x for x in device_lines),
         True,
     )
+    config_verdict, config_lines = compare(
+        "t", _doc(config={"sgemm": "naive"}), base
+    )
+    check("a different config is not compared", config_verdict, "device")
     check(
-        "a different config is not compared",
-        compare("t", _doc(config={"sgemm": "naive"}), base)[0],
-        "device",
+        "and it fails the gate the same way",
+        any("the gate fails" in x for x in config_lines),
+        True,
     )
     check(
         "a renamed stage is a structural change, not a regression",
