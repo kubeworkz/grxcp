@@ -41,11 +41,33 @@ jobs:
           path: grxgpu/build/install
           key: sysroot-${{ runner.os }}-${{ steps.grxgpu.outputs.commit }}-${{ hashFiles('ci/build_sysroot.sh') }}
 
+      # The mirror is slow for package archives: 84 MB took over eleven
+      # minutes. Keep the .debs between runs, keyed on the package list, so a
+      # cache hit installs them without the download.
+      - name: Restore the apt package cache
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/grxcp-apt
+          key: apt-${{ runner.os }}-${{ hashFiles('ci/apt-packages.txt') }}
+
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ make pkg-config python3-zstandard \
-            g++-riscv64-linux-gnu qemu-user-static
+          sudo cp ~/.cache/grxcp-apt/*.deb /var/cache/apt/archives/ 2>/dev/null || true
+          sudo apt-get install -y -o APT::Keep-Downloaded-Packages=true \
+            $(cat ci/apt-packages.txt)
+          mkdir -p ~/.cache/grxcp-apt
+          sudo cp /var/cache/apt/archives/*.deb ~/.cache/grxcp-apt/ 2>/dev/null || true
+          sudo chown -R "$(id -u):$(id -g)" ~/.cache/grxcp-apt
+
+      - name: Save the apt package cache
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/grxcp-apt
+          key: apt-${{ runner.os }}-${{ hashFiles('ci/apt-packages.txt') }}
 
       - name: Build the GRX-G100 sysroot
         if: steps.sysroot-cache.outputs.cache-hit != 'true'
