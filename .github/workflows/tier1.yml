@@ -48,7 +48,7 @@ jobs:
 
       - name: Build the GRX-G100 sysroot
         if: steps.sysroot-cache.outputs.cache-hit != 'true'
-        run: ./ci/build_sysroot.sh --grxgpu grxgpu
+        run: bash ./ci/build_sysroot.sh --grxgpu grxgpu
 
       - name: Save the sysroot
         if: steps.sysroot-cache.outputs.cache-hit != 'true'
@@ -61,4 +61,4 @@ jobs:
       - name: Tier 1 build
         env:
           VORTEX_PATH: ${{ github.workspace }}/grxgpu/build/install
-        run: ./ci/build_mock.sh
+        run: bash ./ci/build_mock.sh
