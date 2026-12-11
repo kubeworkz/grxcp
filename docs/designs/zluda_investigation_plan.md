@@ -4,8 +4,14 @@
 Nothing here has run on a device: Z1's two-module gate is written and unrun,
 and everything else is design. A Z1 result was read from source on
 2026-11-20 — per-module link bases suffice, and the rebase-in-loader answer
-is off the critical path — but the gate remains unexecuted (section 7). Every
-figure is either measured in this project and cited to the document that
+is off the critical path — but the gate remains unexecuted (section 7).
+
+**Upstream state checked 2026-12-11.** ZLUDA v6 is the stable release (June
+2026) and previews continue (v7-preview.21, 11 November 2026); the project is
+no longer commercially funded. The crate layout and the AMD-shaped emitter in
+section 2(a) were read from `master` on that date.
+
+Every figure is either measured in this project and cited to the document that
 measured it, or marked as an estimate. The recommendation is separable from the
 arithmetic: if section 4's blockers turn out not to bite, the ordering in
 section 7 should change.
@@ -57,8 +63,9 @@ Facts about it that matter to us, kept short:
   lowering assumes a 32-wide execution unit.
 - **Dual licensed Apache-2.0 / MIT**, which is compatible with this repository's
   Apache-2.0 `LICENSE`.
-- **No longer commercially funded.** Stable v6 in mid-2026, continuous previews
-  after it, priorities now set by author interest.
+- **No longer commercially funded.** Stable v6 in June 2026, continuous
+  previews after it — v7-preview.21 (11 November 2026) was the latest when this
+  was checked on 11 December 2026 — with priorities now set by author interest.
 
 ---
 
@@ -66,12 +73,21 @@ Facts about it that matter to us, kept short:
 
 Three observations, in increasing order of how much they are worth.
 
-**(a) The front end stops at LLVM IR, and RISC-V is an upstream LLVM target.**
-ZLUDA's PTX→LLVM IR stage is target-agnostic; only the last step is AMD's. We
-would not have to own a code generator — we would have to own the *lowering into
-the intrinsics our SIMT backend already understands*. That is a materially
-smaller claim than "port ZLUDA to a new GPU", and it is the difference between
-this being a research project and being an integration project.
+**(a) The front end stops at LLVM IR, but that IR is already AMD-shaped.**
+`ptx::to_llvm_module` is a real boundary: the parser and the normalization
+passes are largely target-independent Rust, and they run in a fixed order
+before `llvm::emit::run` is called. That separation is the opening — a new
+backend can consume the same `Directive2` / `Statement` stream. What is not
+target-independent is the emitter behind the boundary:
+`ptx/src/pass/llvm/emit.rs` hard-codes the AMDGPU address spaces, emits
+`llvm.amdgcn.*` intrinsics (`rsq`, `rcp`, `exp2`, `s.setreg`, the wavefront
+attributes), and links `ptx/lib/zluda_ptx_impl.cpp` — 74 KB of HIP C++ built
+for `gfx1030` and full of `__builtin_amdgcn_*`. So the reusable part is the
+parser and most of the passes, not the finalizer as shipped; we would own a
+new emitter and a new helper library that lower onto the intrinsics VOLT
+already emits. That is still smaller than writing a PTX front end from
+scratch — the parser is the expensive part — but it is larger than "swap the
+backend", and the estimates in section 5 and section 7 predate this check.
 
 **(b) The destination is already proven reachable from CUDA-shaped source.**
 VOLT compiles `__global__`, thread/block indices, `__syncthreads`, the warp
@@ -101,11 +117,14 @@ ZLUDA's repository, not to this tree.)
 
 | Component | Disposition | Why |
 |---|---|---|
-| `ptx_parser`, `ptx` | **reuse** | Hand-written, tolerant of real-world PTX. This is the part that is expensive to write and worthless to rewrite. |
+| `ptx_parser` | **reuse** | Hand-written, tolerant of real-world PTX. This is the part that is expensive to write and worthless to rewrite. |
+| `ptx` (normalization passes) | **reuse, with a new emitter** | The passes from `normalize_identifiers` through `replace_instructions_with_functions` are PTX-level. `pass::llvm::emit` is not: it hard-codes AMDGPU address spaces and `llvm.amdgcn.*` intrinsics. |
+| `ptx/lib/zluda_ptx_impl.cpp` | **replace** | 74 KB of HIP/AMDGPU C++ (`__builtin_amdgcn_*`, `__ockl_*`) built for `gfx1030`. A VOLT-targeted helper library is the new work, and it is where the warp, barrier and special-register semantics land. |
 | `cuda_types` | **reuse** | CUDA ABI structs and fatbin parsing — the fatbin magic and per-file headers are how modules get extracted at all. |
 | `zluda_trace` | **reuse as instrument** | Our cheapest way to census what a workload actually needs. Section 7's Z0 rests on it. |
 | `ptxas` (`zoc`) | **reuse as shape** | An offline PTX compiler with a CLI is what `grxptx` would be; its argument surface is a usable spec. |
-| `compiler`, `llvm_zluda` | **replace** | AMDGPU target and comgr. Ours is VOLT's LLVM and the RISC-V SIMT backend. |
+| `zluda_precompile` | **reuse as shape** | Walks a directory, finds `.nv_fatbin` in ELF and PE files, and compiles every module through `cuModuleLoadData`. Z-D's scan and fatbin extraction are the same shape; the compile step is ours. |
+| `compiler`, `llvm_zluda` | **replace** | AMDGPU target and ZLUDA's bundled LLVM fork. Ours is VOLT's LLVM and the RISC-V SIMT backend. |
 | `zluda` runtime | **replace** | HIP underneath. Ours is `vortex2.h`, which the architecture already calls the driver layer. |
 | `zluda_blas`, `zluda_dnn`, `zluda_fft`, `zluda_sparse` | **replace** | Forward to grxBLAS / grxDNN / grxFFT instead of rocBLAS / MIOpen / hipFFT. |
 | `instruction_mode_to_global_mode` (a compiler pass, not a crate) | **reimplement the idea** | PTX carries rounding and denormal modes per instruction; our ISA carries them in a global `fcsr`. Same problem class, different instruction set. ZLUDA solved it with a graph-colouring/LP formulation because it was 60% of compile time on large inputs. Read it before reinventing it. |
@@ -210,7 +229,7 @@ which is most of a transformer's tensor work. Kernel-level `mma` in PTX does not
 
 | | What it is | Serves | Cost (est.) | Depends on |
 |---|---|---|---|---|
-| **Z-A** | A PTX front end in the module loader: `grxModuleLoadData` accepts PTX text or a fatbin, and the Rust front end compiles whichever it is through PTX→LLVM→Vortex to a `.vxbin`, cached. The architecture's fatbin already reserves a kind for a JIT fallback. | Kernels whose PTX we are handed | 2–3 months | 4.1, 4.2 |
+| **Z-A** | A PTX front end in the module loader: `grxModuleLoadData` accepts PTX text or a fatbin, and the Rust front end compiles whichever it is through PTX→LLVM→Vortex to a `.vxbin`, cached. The architecture's fatbin already reserves a kind for a JIT fallback. | Kernels whose PTX we are handed | 2–3 months (lower bound) | 4.1, 4.2 |
 | **Z-B** | Library-level forwarding only: a cuBLAS-shaped entry point over grxBLAS, linked by a source port. No PTX at all. | A ported framework's hot path; the GRX930's and PTA's int8 GEMM | 3–6 weeks | nothing |
 | **Z-C** | A full driver shim — `libcuda.so` replacement so an unmodified binary runs, within the surface it can export without the Dark API (§8), which no other step claims. | The whole CUDA ecosystem | 12+ months, and the entry points ZLUDA reaches through the Dark API are refused (§8) | Z-A, plus graphs, textures, IPC, MPS |
 | **Z-D** | An offline AOT converter (`grxptx`) shipped as a tool, not a runtime path. | Build-time conversion, determinism, no JIT in the product | 1–2 months after Z-A | Z-A |
@@ -223,9 +242,18 @@ stack it relies on underneath. Z-A is the experiment that answers whether the
 concept transfers. Z-C is the thing the word "ZLUDA" usually means, and it is
 the last thing to attempt, not the first.
 
+Z-A's estimate in the table predates the emitter check in section 2(a): it
+assumes the parser and normalization passes are reused, and it does not include
+a new emitter and helper library. Treat 2–3 months as a lower bound.
+
 Note Z-D separately: for a platform whose selling point is determinism and
 replayability, an AOT converter is arguably a *better* product than a JIT, and it
-avoids putting an NVIDIA-format parser in the runtime's load path.
+avoids putting an NVIDIA-format parser in the runtime's load path. It is also the
+only one of the four that fits `grxcc`'s build-time shape: a `grxptx` stage the
+driver can call, rather than a new runtime path. ZLUDA's `zluda_precompile` is
+the pattern to copy — it walks a directory, finds `.nv_fatbin` in ELF and PE
+files, and compiles every module it finds; it drives the driver shim, so the scan
+is reusable as a design and not as code.
 
 ### 5.1 What Z-A's Rust front end needs from the C++ loader
 
@@ -464,6 +492,34 @@ For each, produce a measured table:
 rather than adjectives. **Kill criterion.** If `atom`/`red` density is
 unavoidable across all three *and* 4.2 stays undecided, stop — the route is
 blocked on a hardware decision, not on us.
+
+**First result, 2026-12-11 — one real binary and one control.** The census tool
+is `tools/ptx_census.py`; it accepts a CUDA executable or shared library (ELF or
+PE), a `.fatbin`, a raw `.ptx`, a `.zip`/`.whl`, or a directory of them. It
+decompresses deflate and zstd images and reports cubin images separately,
+because a cubin-only kernel has no PTX to count. On Python older than 3.14 it
+uses the `zstandard` package, `pyzstd`, or the `zstd` command; if none is
+present it prints `python -m pip install zstandard` rather than silently
+reporting the image as uncensused. `--self-test` decodes a fixed
+zstd-compressed PTX frame inside a fatbin and checks its atom and shfl counts
+with the stdlib back end disabled, so the older-Python path is tested on every
+run. `--trace` adds the one number a static scan cannot: module loads per
+process, from `cuModuleLoad*` and `cuLibraryLoad*` lines.
+
+| workload | images | PTX kernels | PTX instr | atom | red | mma | wmma | shfl | vote | ld.const | tex |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| llama.cpp b13146 `ggml-cuda.dll` | 8 (3 PTX, 5 cubin) | 3 | 258 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `tests/cuda_samples` 04+11, NVRTC sm_75 | 1 PTX | 2 | 61 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
+| WMMA control, NVRTC sm_75 | 1 PTX | 1 | 14 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+
+The llama.cpp number is not a census of llama.cpp. Its PTX is one `acc_f32`
+kernel per SM 75/80/90; the quantization and matmul kernels are cubin-only for
+SM 86/89/103/120/121 and were not disassembled. That is the first blocker the
+table names: a prebuilt binary can ship its hot kernels as cubin only, so a PTX
+census of it measures the fallback, not the workload. The control is the repo's
+histogram-atomics and warp-shuffle kernels, compiled by NVIDIA NVRTC with no
+toolkit installed. Modules per process is still unmeasured: it needs a trace
+from a running CUDA process, which this machine cannot produce without a GPU.
 
 This step is worth doing even if the rest of the plan is never funded: it is the
 only measurement of what CUDA workloads actually need from this machine.
