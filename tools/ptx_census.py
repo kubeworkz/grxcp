@@ -20,6 +20,12 @@ A CUDA trace log can be added with --trace. It supplies the one number a static
 scan cannot: how many modules a process loads. The log only has to contain the
 driver call names; every line naming cuModuleLoad* or cuLibraryLoad* is counted.
 
+A cuobjdump or nvdisasm text dump is read with --sass. It is counted per
+function; --top N prints the largest functions, and --filter REGEX keeps only
+functions whose name matches (--invert keeps the rest). SASS keeps no wmma/mma
+distinction, so every tensor-core opcode is counted as mma; the IMMA, HMMA,
+OMMA and QMMA kinds are reported separately.
+
 zstd-compressed images use the standard library on Python 3.14 or newer. On an
 older Python the tool uses the zstandard package, pyzstd, or the zstd command.
 If none is present it reports the image as uncensused and prints the install
@@ -31,6 +37,8 @@ Examples:
   python tools/ptx_census.py build/app.exe
   python tools/ptx_census.py --json build/app.exe lib/libmycuda.so
   python tools/ptx_census.py --trace zluda.log build/app.exe
+  python tools/ptx_census.py --sass --top 10 sass-sm86.txt
+  python tools/ptx_census.py --sass --filter 'mul_mat_q|flash' --top 10 sass-sm86.txt
   python tools/ptx_census.py --self-test
 """
 
@@ -125,6 +133,13 @@ TARGET_RE = re.compile(r"\bsm_(\d+)\b")
 MODULE_CALL_RE = re.compile(r"\b(cuModuleLoad\w*|cuLibraryLoad\w*)\b")
 LAUNCH_CALL_RE = re.compile(r"\b(cuLaunchKernel\w*|cudaLaunchKernel\w*)\b")
 
+SASS_FUNCTION_RE = re.compile(r"^\s*Function\s*:\s*(\S+)\s*$")
+SASS_LABEL_RE = re.compile(r"^\.text\.([^,\s:]+):\s*$")
+SASS_INSN_RE = re.compile(
+    r"^\s*/\*\s*[0-9a-fA-F]+\s*\*/\s+(?:@!?U?P\w+\s+)?([A-Z][A-Z0-9._]*)"
+)
+SASS_ARCH_RE = re.compile(r"^\s*(?:arch\s*=\s*|\.target\s+)sm_(\d+)")
+
 
 @dataclass
 class PtxStats:
@@ -132,6 +147,10 @@ class PtxStats:
     atom: int = 0
     red: int = 0
     mma: int = 0
+    imma: int = 0
+    hmma: int = 0
+    omma: int = 0
+    qmma: int = 0
     wmma: int = 0
     shfl: int = 0
     vote: int = 0
@@ -150,6 +169,10 @@ class PtxStats:
             "atom",
             "red",
             "mma",
+            "imma",
+            "hmma",
+            "omma",
+            "qmma",
             "wmma",
             "shfl",
             "vote",
@@ -170,6 +193,10 @@ class PtxStats:
             "atom": self.atom,
             "red": self.red,
             "mma": self.mma,
+            "imma": self.imma,
+            "hmma": self.hmma,
+            "omma": self.omma,
+            "qmma": self.qmma,
             "wmma": self.wmma,
             "shfl": self.shfl,
             "vote": self.vote,
@@ -203,6 +230,8 @@ class Container:
     format: str
     wrappers: int = 0
     images: list[Image] = field(default_factory=list)
+    functions: list[tuple[str, PtxStats]] = field(default_factory=list)
+    function_total: int = 0
 
 
 def count_ptx(text: str) -> PtxStats:
@@ -260,6 +289,56 @@ def count_ptx(text: str) -> PtxStats:
         elif head in ("printf", "vprintf"):
             stats.printf += 1
     return stats
+
+
+def count_sass(
+    lines: Iterable[str],
+) -> tuple[PtxStats, list[tuple[str, PtxStats]], int]:
+    functions: list[tuple[str, PtxStats]] = []
+    current: Optional[PtxStats] = None
+    sm_version = 0
+    for raw in lines:
+        arch = SASS_ARCH_RE.match(raw)
+        if arch and not sm_version:
+            sm_version = int(arch.group(1))
+        match = SASS_FUNCTION_RE.match(raw) or SASS_LABEL_RE.match(raw)
+        if match:
+            current = PtxStats()
+            functions.append((match.group(1), current))
+            continue
+        match = SASS_INSN_RE.match(raw)
+        if not match or current is None:
+            continue
+        opcode = match.group(1)
+        current.instructions += 1
+        head = opcode.split(".", 1)[0]
+        if head.startswith("ATOM"):
+            current.atom += 1
+        elif head.startswith("RED"):
+            current.red += 1
+        elif head.endswith("MMA"):
+            current.mma += 1
+            if head == "IMMA":
+                current.imma += 1
+            elif head == "HMMA":
+                current.hmma += 1
+            elif head == "OMMA":
+                current.omma += 1
+            elif head == "QMMA":
+                current.qmma += 1
+        elif head == "SHFL":
+            current.shfl += 1
+        elif head.startswith("VOTE"):
+            current.vote += 1
+        elif head.startswith("TEX") or head.startswith("TLD"):
+            current.tex += 1
+    totals = PtxStats()
+    for _name, stats in functions:
+        totals.add(stats)
+    totals.entries = len(functions)
+    if sm_version:
+        totals.target = f"sm_{sm_version}"
+    return totals, functions, sm_version
 
 
 def _compression(flags: int) -> str:
@@ -551,6 +630,81 @@ def _scan_for_fatbins(data: bytes, source: str) -> list[Container]:
     return containers
 
 
+def _sass_container(
+    lines: Iterable[str],
+    source: str,
+    size: int,
+    pattern: Optional[re.Pattern] = None,
+    invert: bool = False,
+) -> Optional[Container]:
+    totals, functions, sm_version = count_sass(lines)
+    function_total = len(functions)
+    if not function_total:
+        return None
+    if pattern is not None:
+        functions = [
+            (name, stats)
+            for name, stats in functions
+            if bool(pattern.search(name)) != invert
+        ]
+        totals = PtxStats()
+        for _name, stats in functions:
+            totals.add(stats)
+        totals.entries = len(functions)
+        if sm_version:
+            totals.target = f"sm_{sm_version}"
+    image = Image(
+        source=source,
+        kind="cubin",
+        sm_version=sm_version,
+        bit_width=64,
+        stored_size=size,
+        payload_size=size,
+        compression="",
+        stats=totals,
+    )
+    return Container(
+        source,
+        "sass",
+        images=[image],
+        functions=functions,
+        function_total=function_total,
+    )
+
+
+def census_sass_file(
+    path: Path,
+    pattern: Optional[re.Pattern] = None,
+    invert: bool = False,
+) -> list[Container]:
+    try:
+        with path.open("r", errors="replace") as handle:
+            container = _sass_container(
+                handle, str(path), path.stat().st_size, pattern, invert
+            )
+    except OSError as error:
+        print(f"skip {path}: {error}", file=sys.stderr)
+        return []
+    return [container] if container else []
+
+
+def iter_sass_paths(arguments: Iterable[str]) -> Iterable[Path]:
+    for argument in arguments:
+        path = Path(argument)
+        if path.is_file():
+            yield path
+        elif path.is_dir():
+            for candidate in path.rglob("*"):
+                if candidate.is_file() and candidate.suffix.lower() in (
+                    ".sass",
+                    ".cuobjdump",
+                    ".txt",
+                ):
+                    yield candidate
+        else:
+            print(f"skip {path}: not a file or directory", file=sys.stderr)
+
+
 def census_file(path: Path) -> list[Container]:
     if path.stat().st_size > MAX_FILE_BYTES:
         print(f"skip {path}: larger than {MAX_FILE_BYTES} bytes", file=sys.stderr)
@@ -631,7 +785,13 @@ def trace_counts(path: Path) -> dict:
     }
 
 
-def _print_table(containers: list[Container], totals: Counter, trace: Optional[dict]) -> None:
+def _print_table(
+    containers: list[Container],
+    totals: Counter,
+    trace: Optional[dict],
+    top: int = 0,
+    filter_text: str = "",
+) -> None:
     header = (
         f"{'source':<44} {'fmt':<7} {'wrap':>4} {'img':>4} {'ptx':>4} {'cub':>4} "
         f"{'kern':>4} {'instr':>6} {'atom':>5} {'red':>4} {'mma':>4} {'wmma':>4} "
@@ -666,11 +826,54 @@ def _print_table(containers: list[Container], totals: Counter, trace: Optional[d
         for image in container.images
         if image.kind == "ptx" and image.stats is None
     )
-    if totals["cubin"]:
+    undisassembled = sum(
+        1
+        for container in containers
+        for image in container.images
+        if image.kind == "cubin" and image.stats is None
+    )
+    if undisassembled:
         print(
-            f"note: {totals['cubin']} cubin image(s) were not disassembled; "
+            f"note: {undisassembled} cubin image(s) were not disassembled; "
             "PTX counts do not cover them"
         )
+    if any(container.format == "sass" for container in containers):
+        print(
+            "note: SASS tensor-core opcodes are counted as mma; "
+            "wmma is not distinguishable in SASS"
+        )
+        kinds = ("imma", "hmma", "omma", "qmma")
+        parts = [f"{name.upper()} {totals[name]}" for name in kinds]
+        other = totals["mma"] - sum(totals[name] for name in kinds)
+        if other:
+            parts.append(f"other {other}")
+        print("mma kinds: " + ", ".join(parts))
+    if filter_text:
+        kept = sum(
+            len(container.functions)
+            for container in containers
+            if container.format == "sass"
+        )
+        total = sum(
+            container.function_total
+            for container in containers
+            if container.format == "sass"
+        )
+        print(f"filter '{filter_text}': {kept} of {total} SASS functions kept")
+    if top:
+        rows = [
+            (stats.instructions, stats, name)
+            for container in containers
+            for name, stats in container.functions
+        ]
+        rows.sort(key=lambda row: -row[0])
+        print()
+        print(f"top {min(top, len(rows))} SASS functions by instruction count")
+        for instructions, stats, name in rows[:top]:
+            print(
+                f"  {instructions:>8} {stats.mma:>6}mma {stats.shfl:>5}shfl "
+                f"{stats.atom:>4}atom {stats.red:>3}red {stats.vote:>4}vote {name}"
+            )
     errors = sorted(
         {
             image.error
@@ -694,35 +897,48 @@ def _print_table(containers: list[Container], totals: Counter, trace: Optional[d
             )
 
 
-def _json_report(containers: list[Container], totals: Counter, trace: Optional[dict]) -> dict:
+def _json_report(
+    containers: list[Container],
+    totals: Counter,
+    trace: Optional[dict],
+    filter_text: str = "",
+) -> dict:
     inputs = []
     for container in containers:
         counts = container_counts(container)
-        inputs.append(
-            {
-                "source": container.source,
-                "format": container.format,
-                "fatbin_wrappers": container.wrappers,
-                "images": [
-                    {
-                        "kind": image.kind,
-                        "sm_version": image.sm_version,
-                        "bit_width": image.bit_width,
-                        "stored_size": image.stored_size,
-                        "payload_size": image.payload_size,
-                        "compression": image.compression,
-                        "error": image.error,
-                        "counts": image.stats.as_dict() if image.stats else None,
-                    }
-                    for image in container.images
-                ],
-                "counts": dict(counts),
-            }
-        )
+        entry = {
+            "source": container.source,
+            "format": container.format,
+            "fatbin_wrappers": container.wrappers,
+            "images": [
+                {
+                    "kind": image.kind,
+                    "sm_version": image.sm_version,
+                    "bit_width": image.bit_width,
+                    "stored_size": image.stored_size,
+                    "payload_size": image.payload_size,
+                    "compression": image.compression,
+                    "error": image.error,
+                    "counts": image.stats.as_dict() if image.stats else None,
+                }
+                for image in container.images
+            ],
+            "counts": dict(counts),
+        }
+        if container.format == "sass":
+            entry["functions_total"] = container.function_total
+        if container.functions:
+            entry["functions"] = [
+                {"name": name, "counts": stats.as_dict()}
+                for name, stats in container.functions
+            ]
+        inputs.append(entry)
     report = {
         "inputs": inputs,
         "totals": dict(totals),
     }
+    if filter_text:
+        report["filter"] = filter_text
     if trace:
         report["trace"] = trace
     return report
@@ -854,6 +1070,48 @@ def self_test() -> None:
     assert len(containers) == 1, containers
     assert containers[0].source.endswith(":.nv_fatbin"), containers[0]
     assert containers[0].images[0].stats.mma == 1, containers[0]
+    sass = """
+.target sm_86
+Function : hot
+        /*0000*/ IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28] ;
+        /*0010*/ ATOMG.E.ADD.U32 RZ, [R2], R3 ;
+        /*0020*/ RED.E.ADD.F32 [R2], R4 ;
+        /*0030*/ HMMA.16816.F32 R5, R6, R7, R8 ;
+        /*0040*/ IMMA.16816.S8 R9, R10, R11, R12 ;
+        /*0050*/ SHFL.IDX PT, R1, R2, 0x1f, R3 ;
+        /*0060*/ VOTEU.ANY PT, P0, R4 ;
+        /*0070*/ EXIT ;
+"""
+    stats, functions, sm_version = count_sass(sass.splitlines())
+    assert len(functions) == 1, functions
+    assert stats.instructions == 8, stats
+    assert stats.atom == 1, stats
+    assert stats.red == 1, stats
+    assert stats.mma == 2, stats
+    assert stats.imma == 1, stats
+    assert stats.hmma == 1, stats
+    assert stats.omma == 0, stats
+    assert stats.qmma == 0, stats
+    assert stats.shfl == 1, stats
+    assert stats.vote == 1, stats
+    assert stats.entries == 1, stats
+    assert sm_version == 86, sm_version
+    container = _sass_container(sass.splitlines(), "<sass>", len(sass))
+    assert container.format == "sass", container
+    assert container.images[0].sm_version == 86, container
+    assert container.images[0].stats.mma == 2, container
+    filtered = _sass_container(
+        sass.splitlines(), "<sass>", len(sass), re.compile("hot")
+    )
+    assert filtered.functions and filtered.function_total == 1, filtered
+    inverted = _sass_container(
+        sass.splitlines(), "<sass>", len(sass), re.compile("hot"), invert=True
+    )
+    assert inverted is not None and not inverted.functions, inverted
+    assert inverted.function_total == 1, inverted
+    label_sass = sass.replace("Function : hot", ".text.hot:")
+    label_stats, _functions, _arch = count_sass(label_sass.splitlines())
+    assert label_stats.shfl == 1, label_stats
     if _stdlib_zstd is not None:
         assert _zstd_decompress(ZSTD_PTX_FRAME) == ZSTD_PTX
     # Force the pre-3.14 backend chain even when the stdlib zstd module exists,
@@ -878,7 +1136,7 @@ def self_test() -> None:
     assert image.stats.atom == 1, image
     assert image.stats.shfl == 1, image
     print("self-test: zstd fatbin ok (atom 1, shfl 1, pre-3.14 path)")
-    print("self-test: ok (PTX, fatbin, ELF)")
+    print("self-test: ok (PTX, fatbin, ELF, SASS)")
 
 
 def main() -> int:
@@ -890,6 +1148,18 @@ def main() -> int:
     parser.add_argument("paths", nargs="*", help="files or directories to census")
     parser.add_argument("--json", action="store_true", help="emit JSON, not a table")
     parser.add_argument("--trace", type=Path, help="CUDA trace log, for module loads")
+    parser.add_argument(
+        "--sass", action="store_true", help="inputs are cuobjdump or nvdisasm dumps"
+    )
+    parser.add_argument(
+        "--filter", metavar="REGEX", help="keep SASS functions whose name matches"
+    )
+    parser.add_argument(
+        "--invert", action="store_true", help="keep SASS functions that do not match --filter"
+    )
+    parser.add_argument(
+        "--top", type=int, default=0, metavar="N", help="print the N largest SASS functions"
+    )
     parser.add_argument("--self-test", action="store_true", help="run the built-in test")
     arguments = parser.parse_args()
 
@@ -898,21 +1168,43 @@ def main() -> int:
         return 0
     if not arguments.paths:
         parser.error("no input paths; pass a CUDA binary, fatbin, PTX file, or a directory")
+    if arguments.invert and not arguments.filter:
+        parser.error("--invert needs --filter")
+    if arguments.filter and not arguments.sass:
+        parser.error("--filter needs --sass")
+    try:
+        pattern = re.compile(arguments.filter) if arguments.filter else None
+    except re.error as error:
+        parser.error(f"bad --filter regex: {error}")
 
     containers = []
-    for path in iter_paths(arguments.paths):
-        containers.extend(census_file(path))
+    if arguments.sass:
+        for path in iter_sass_paths(arguments.paths):
+            containers.extend(census_sass_file(path, pattern, arguments.invert))
+    else:
+        for path in iter_paths(arguments.paths):
+            containers.extend(census_file(path))
     totals = totals_from(containers)
     trace = trace_counts(arguments.trace) if arguments.trace else None
+    filter_text = ""
+    if arguments.filter:
+        filter_text = arguments.filter + (" (inverted)" if arguments.invert else "")
 
     if arguments.json:
-        json.dump(_json_report(containers, totals, trace), sys.stdout, indent=2)
+        json.dump(
+            _json_report(containers, totals, trace, filter_text), sys.stdout, indent=2
+        )
         sys.stdout.write("\n")
     else:
-        _print_table(containers, totals, trace)
+        _print_table(containers, totals, trace, arguments.top, filter_text)
 
     if not containers:
-        print("no CUDA fatbins or PTX found", file=sys.stderr)
+        message = (
+            "no SASS instructions found"
+            if arguments.sass
+            else "no CUDA fatbins or PTX found"
+        )
+        print(message, file=sys.stderr)
         return 1
     return 0
 

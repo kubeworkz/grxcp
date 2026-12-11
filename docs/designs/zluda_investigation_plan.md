@@ -493,33 +493,63 @@ rather than adjectives. **Kill criterion.** If `atom`/`red` density is
 unavoidable across all three *and* 4.2 stays undecided, stop — the route is
 blocked on a hardware decision, not on us.
 
-**First result, 2026-12-11 — one real binary and one control.** The census tool
-is `tools/ptx_census.py`; it accepts a CUDA executable or shared library (ELF or
-PE), a `.fatbin`, a raw `.ptx`, a `.zip`/`.whl`, or a directory of them. It
-decompresses deflate and zstd images and reports cubin images separately,
-because a cubin-only kernel has no PTX to count. On Python older than 3.14 it
-uses the `zstandard` package, `pyzstd`, or the `zstd` command; if none is
-present it prints `python -m pip install zstandard` rather than silently
-reporting the image as uncensused. `--self-test` decodes a fixed
-zstd-compressed PTX frame inside a fatbin and checks its atom and shfl counts
-with the stdlib back end disabled, so the older-Python path is tested on every
-run. `--trace` adds the one number a static scan cannot: module loads per
-process, from `cuModuleLoad*` and `cuLibraryLoad*` lines.
+**First result, 2026-12-11 — llama.cpp b13146, Linux CUDA 13.5.** The census
+tool is `tools/ptx_census.py`; it accepts a CUDA executable or shared library
+(ELF or PE), a `.fatbin`, a raw `.ptx`, a `.zip`/`.whl`, or a directory of them.
+It decompresses deflate and zstd images and reports cubin images separately,
+because a cubin-only kernel has no PTX to count; `--sass` adds the disassembled
+counts. On Python older than 3.14 it uses the `zstandard` package, `pyzstd`, or
+the `zstd` command; if none is present it prints
+`python -m pip install zstandard` rather than silently reporting the image as
+uncensused. `--self-test` decodes a fixed zstd-compressed PTX frame inside a
+fatbin and checks its atom and shfl counts with the stdlib back end disabled,
+so the older-Python path is tested on every run. `--trace` adds the one number
+a static scan cannot: module loads per process, from `cuModuleLoad*` and
+`cuLibraryLoad*` lines. `--sass` reads a `cuobjdump` or `nvdisasm` dump and
+counts it per function; `--top N` prints the largest functions.
 
 | workload | images | PTX kernels | PTX instr | atom | red | mma | wmma | shfl | vote | ld.const | tex |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| llama.cpp b13146 `ggml-cuda.dll` | 8 (3 PTX, 5 cubin) | 3 | 258 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| llama.cpp b13146 `libggml-cuda.so`, CUDA 13.5 | 153 fatbins, 459 PTX | 24,771 | 28,034,397 | 1,141 | 0 | 755,816 | 0 | 237,138 | 2,424 | 0 | 0 |
 | `tests/cuda_samples` 04+11, NVRTC sm_75 | 1 PTX | 2 | 61 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
 | WMMA control, NVRTC sm_75 | 1 PTX | 1 | 14 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 
-The llama.cpp number is not a census of llama.cpp. Its PTX is one `acc_f32`
-kernel per SM 75/80/90; the quantization and matmul kernels are cubin-only for
-SM 86/89/103/120/121 and were not disassembled. That is the first blocker the
-table names: a prebuilt binary can ship its hot kernels as cubin only, so a PTX
-census of it measures the fallback, not the workload. The control is the repo's
-histogram-atomics and warp-shuffle kernels, compiled by NVIDIA NVRTC with no
-toolkit installed. Modules per process is still unmeasured: it needs a trace
-from a running CUDA process, which this machine cannot produce without a GPU.
+The Linux build has 153 fatbins: 459 PTX images for sm_75/80/90 and 765 cubins
+for sm_86/89/120a/103/121a, or 8,257 kernel instantiations per architecture.
+The earlier Windows DLL row covered one fatbin, not the whole library; this
+build replaces it. `cuobjdump --list-elf` and `nvdisasm` 13.5 disassembled the
+153 sm_86 cubins, which are the code an sm_86 driver runs instead of the older
+PTX. The SASS table is the measurement of the hot kernels:
+
+| workload | functions | SASS instr | atom | red | mma | IMMA | HMMA | shfl | vote |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| llama.cpp b13146, sm_86 cubins | 8,257 | 8,356,240 | 324 | 94 | 179,840 | 95,748 | 84,092 | 80,711 | 910 |
+| of which matmul, attention and elementwise | 5,766 | 7,522,520 | 14 | 0 | 169,668 | 95,748 | 73,920 | 70,815 | 268 |
+| of which CUB sort, top-k and other | 2,491 | 833,720 | 310 | 94 | 10,172 | 0 | 10,172 | 9,896 | 642 |
+
+`--filter 'mul_mat_q|mul_mat_vec|flash|dequant|soft_max|norm|rope|cpy|set_rows'`
+produces the hot row; add `--invert` for the other row. The `mma kinds` line
+produces the IMMA/HMMA split, and the total row is the same command without a
+filter. All 95,748 IMMA are in the hot row; the other row is HMMA only. The hot
+families are `mul_mat_q` (2,632 instantiations, 3,622,664 SASS
+instructions, 95,844 mma, no atomics or shuffles), `flash_attn` (1,743
+instantiations, 3,253,672 instructions, 73,824 mma, 35,599 shfl) and
+`mul_mat_vec` (933 instantiations, 520,576 instructions, 33,525 shfl, no mma).
+Each family count is a `--filter <name>` run of the same tool.
+The tensor-core mix is 95,748 IMMA and 84,092 HMMA, with no OMMA or QMMA.
+Quantized matmul is integer tensor-core work, so an emitter that covers only
+HMMA is not enough. SASS does not distinguish wmma from mma; the PTX census
+shows 755,816 `mma` and no `wmma`, so this build does not use the wmma path.
+
+The 324 atomics and 94 reductions are almost all in CUB's radix sort, segmented
+sort and top-k kernels, not in the matmul or attention path: `--filter cub47`
+puts 296 atomics and 78 reductions in 37 CUB functions. The first blocker is
+therefore not atomics: it is the IMMA volume, the 80,711 warp shuffles, and the
+fact that PTX exists only for sm_75/80/90, so the sm_86+ cubins are the only code
+for those architectures. The control is the repo's histogram-atomics and
+warp-shuffle kernels, compiled by NVIDIA NVRTC with no toolkit installed.
+Modules per process is still unmeasured: it needs a trace from a running CUDA
+process, which this machine cannot produce without a GPU.
 
 This step is worth doing even if the rest of the plan is never funded: it is the
 only measurement of what CUDA workloads actually need from this machine.
