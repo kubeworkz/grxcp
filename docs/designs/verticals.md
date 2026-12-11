@@ -128,7 +128,7 @@ kit, not for the library behind it.
 |---|---|---|---|---|---|---|
 | 1 | Edge vision and imaging | High | Strong: int8 NPU and PTA, fp16 TCU | Partial: grxDNN v0; conv planned | M | Start now |
 | 2 | LLM and generative inference | High | Strong: TCU and grxBLAS; memory-bound | Partial: grxBLAS v1; attention planned | M | Start now |
-| 3 | Audio and speech | Medium | Strong: int8 NPU and PTA | Partial: grxDNN v0; PTA emulator | S | Start now |
+| 3 | Audio and speech | Medium | Strong: int8 PTA, fp16 TCU | Partial: grxDNN v0; PTA emulator | S | Start now |
 | 4 | Robotics and autonomy | High | Strong: deterministic runtime, vision, RISC-V SoC | Partial: runtime and tools; vision partial | L | Start now, pilot |
 | 5 | Industrial automation and machine vision | High | Strong: same vision core | Partial: as 1; PLC protocols on CPU | M | Next |
 | 6 | Signal, RF and 5G/6G | Medium | Strong: grxFFT and deterministic latency | Missing: grxFFT planned | M | Next |
@@ -192,19 +192,24 @@ Memory may not fit a model that customers want.
 **Problem.** Always-on wake word, speech recognition, or noise suppression,
 where the power budget matters more than the batch size.
 
-**Base.** Int8 on the NPU or the PTA for small fixed-weight networks; grxDNN
-for the layers it has; a host or device FFT for features.
+**Base.** The PTA for a small int8 MLP: fixed weights, resident on the tile. The
+TCU in fp16 for the DS-CNN: standard and pointwise convolutions are im2col plus
+a fp16 GEMM, and a kit-owned SIMT kernel does depthwise. grxDNN v0 supplies
+softmax and layer norm only, in fp32, forward. Features come from a host or
+device FFT.
 
-**First kit.** A DS-CNN wake word on the PTA, then Whisper-tiny on the TCU. The
-PTA path is the first real use of the analog tile: small weights, resident,
-reused many times.
+**First kit.** A small int8 MLP on the PTA as the analog proof, then the DS-CNN
+topology of the MLPerf Tiny keyword-spotting reference in fp16 on the TCU. It is
+not an MLPerf Tiny submission and makes no int8 claim. The PTA path is the first
+real use of the analog tile: small weights, resident, reused many times.
 
-**Gate.** The PTA golden file, bit for bit, as the analog gate requires; accuracy
-against a CPU reference; a power proxy on the board.
+**Gate.** The PTA golden file, bit for bit, as the analog gate requires; each
+model within 1.0 point of its float reference; the fp16 GEMMs inside the model
+card's ULP bound; p95 latency inside the hop; a power proxy on the board.
 
 **Risk.** PTA programming time and drift. Calibration is part of the kit, not a
-separate project. The board plan specifies no audio I/O, so the kit needs an
-audio path added.
+separate project. The DS-CNN needs a convolution path the kit owns. The board
+plan specifies no audio I/O, so the kit needs an audio path added.
 
 ### 4. Robotics and autonomy
 
