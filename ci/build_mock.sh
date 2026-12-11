@@ -830,8 +830,8 @@ if [[ -z "$HOST_TRIPLE" && "${GRXCP_NO_HOST_MATRIX:-0}" != "1" ]]; then
   # exactly what happened here first: profile.cpp could not find VX_types.h,
   # sitting in the directory the parent had already located and not passed on.
   if [[ -n "${VORTEX_PATH:-}" ]]; then
-    "$0" --host riscv64-linux-gnu
+    bash "$0" --host riscv64-linux-gnu
   else
-    "$0" --vortex-include "$VORTEX_INCLUDE" --host riscv64-linux-gnu
+    bash "$0" --vortex-include "$VORTEX_INCLUDE" --host riscv64-linux-gnu
   fi
 fi
