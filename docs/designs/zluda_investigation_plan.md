@@ -589,10 +589,23 @@ segmented sort and top-k kernels, not in the matmul or attention path:
 Blackwell totals are 314 atom and 104 to 105 red, with 14 atom and 0 red in the
 hot rows. The first blocker is therefore not atomics: it is the IMMA volume, the
 80,711 to 86,768 warp shuffles, and the fact that PTX exists only for
-sm_75/80/90, so the sm_86+ cubins are the only code for those architectures. The control is the repo's histogram-atomics and
-warp-shuffle kernels, compiled by NVIDIA NVRTC with no toolkit installed.
+sm_75/80/90, so the sm_86+ cubins are the only code for those architectures.
+The control is the repo's histogram-atomics and warp-shuffle kernels, compiled
+by NVIDIA NVRTC with no toolkit installed.
 Modules per process is still unmeasured: it needs a trace from a running CUDA
-process, which this machine cannot produce without a GPU.
+process, which this machine cannot produce without a GPU. On a machine with a
+GPU, capture the driver calls with:
+
+```sh
+ltrace -e 'cuModuleLoad*+cuLibraryLoad*+cuLaunchKernel*+cudaLaunchKernel*' ./app 2> cuda-trace.log
+```
+
+`--trace cuda-trace.log` counts every line that contains a name starting
+`cuModuleLoad` or `cuLibraryLoad`; arguments and return values are ignored.
+`cuLaunchKernel*` and `cudaLaunchKernel*` lines are counted separately. Keep one
+process per log, because `modules_per_process` is the number of module-load
+lines in the file. If the runtime resolves the driver through `dlsym`, use a
+driver-level shim that logs the same names.
 
 This step is worth doing even if the rest of the plan is never funded: it is the
 only measurement of what CUDA workloads actually need from this machine.
