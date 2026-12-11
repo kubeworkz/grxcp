@@ -44,7 +44,8 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ make pkg-config python3-zstandard
+          sudo apt-get install -y cmake g++ make pkg-config python3-zstandard \
+            g++-riscv64-linux-gnu qemu-user-static
 
       - name: Build the GRX-G100 sysroot
         if: steps.sysroot-cache.outputs.cache-hit != 'true'
