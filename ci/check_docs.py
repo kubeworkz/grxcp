@@ -443,7 +443,16 @@ def scan(root: pathlib.Path, aliases=ALIASES):
 
     def skipped(path):
         rel = path.relative_to(root)
-        return any(p in SKIP_DIRS or p.startswith("build-") for p in rel.parts[:-1])
+        parts = rel.parts[:-1]
+        for depth in range(1, len(parts) + 1):
+            part = parts[depth - 1]
+            if part in SKIP_DIRS or part.startswith("build-"):
+                return True
+            # A checkout of another repository is its own tree, with its own
+            # root: its references resolve there, not here.
+            if (root.joinpath(*parts[:depth]) / ".git").exists():
+                return True
+        return False
 
     docs = sorted(p for p in root.rglob("*.md") if not skipped(p))
 
@@ -459,6 +468,7 @@ def scan(root: pathlib.Path, aliases=ALIASES):
         if p.is_dir()
         and not p.name.startswith((".", "build-"))
         and p.name not in SKIP_DIRS
+        and not (p / ".git").exists()
     }
 
     failures = []   # (relative document, line number, kind, what is missing)
