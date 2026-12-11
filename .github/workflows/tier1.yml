@@ -52,6 +52,7 @@ jobs:
 
       - name: Save the sysroot
         if: steps.sysroot-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: grxgpu/build/install
