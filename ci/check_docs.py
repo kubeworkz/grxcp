@@ -941,6 +941,28 @@ def self_test() -> bool:
             for _, _, text in items
         ):
             print("  FAIL  self-test: another repository's line reference was adjudicated")
+
+        # A checkout of another repository inside the tree is skipped: its
+        # links resolve against its own root. Plant the same broken link twice,
+        # without and with the .git that marks a nested checkout, so the case
+        # fails in both directions.
+        nested = root / "nested"
+        nested.mkdir()
+        (nested / "README.md").write_text("[gone](missing.md)\n", encoding="utf-8")
+        _, _, _, nested_failures = scan(root, FIXTURE_ALIASES)
+        if not any(
+            rel == "nested/README.md"
+            for rel, _, kind, _ in nested_failures if kind == "link"
+        ):
+            print("  FAIL  self-test: a broken link was NOT caught before .git existed")
+            ok = False
+        (nested / ".git").mkdir()
+        nested_docs, _, _, nested_failures = scan(root, FIXTURE_ALIASES)
+        if (nested / "README.md") in nested_docs:
+            print("  FAIL  self-test: a nested repository's document was scanned")
+            ok = False
+        if any(rel == "nested/README.md" for rel, _, _, _ in nested_failures):
+            print("  FAIL  self-test: a nested repository's broken link was reported")
             ok = False
         if ok:
             print("  ok    self-test: every planted broken reference is caught")
