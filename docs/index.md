@@ -51,6 +51,9 @@
   a change of target, the five things that decide whether the concept transfers
   to GRX-G100, and why the GRX930 and the PTA chiplet need the
   library-forwarding half rather than the compiler half
+- [CUDA-X review and the ten verticals](designs/verticals.md) — **a proposal,
+  no kit built**: the CUDA-X library families, ten software verticals for
+  GRXCP, the fit table, and the one-page contract every kit must meet
 
 ## Libraries
 
