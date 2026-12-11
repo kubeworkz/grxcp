@@ -62,4 +62,5 @@ jobs:
       - name: Tier 1 build
         env:
           VORTEX_PATH: ${{ github.workspace }}/grxgpu/build/install
+          GRXCP_REQUIRE_HOST_MATRIX: "1"
         run: bash ./ci/build_mock.sh

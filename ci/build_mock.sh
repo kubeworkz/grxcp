@@ -29,6 +29,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# The strict mode exists so a missing host leg cannot pass quietly, so its own
+# opt-out must not be able to win.
+if [[ -z "$HOST_TRIPLE" && "${GRXCP_REQUIRE_HOST_MATRIX:-0}" == "1" \
+      && "${GRXCP_NO_HOST_MATRIX:-0}" == "1" ]]; then
+  echo "error: GRXCP_NO_HOST_MATRIX=1 skips the matrix that" >&2
+  echo "       GRXCP_REQUIRE_HOST_MATRIX=1 requires. Set only one." >&2
+  exit 1
+fi
+
 # Ask pkg-config before guessing at directory layouts: the installed sysroot
 # does not put its headers where an --prefix=/usr/local intuition expects
 # (they land in $VORTEX_PATH/runtime/include), and a script that hardcodes one
@@ -80,6 +89,12 @@ if [[ -n "$HOST_TRIPLE" ]]; then
   if ! command -v "$CXX" >/dev/null 2>&1; then
     echo "SKIPPED: no $CXX. Install it (Debian/Ubuntu: g++-$HOST_TRIPLE) to"
     echo "         check that the runtime is not x86-specific."
+    # Tier 1 installs the compiler and the emulator, so a skip there would
+    # mean the leg never ran.
+    if [[ "${GRXCP_REQUIRE_HOST_MATRIX:-0}" == "1" ]]; then
+      echo "FAILED: the host matrix is required and cannot run."
+      exit 1
+    fi
     exit 0
   fi
   # Native builds need no emulator; anything else does, and saying so beats
@@ -89,6 +104,10 @@ if [[ -n "$HOST_TRIPLE" ]]; then
     if ! command -v "$emu" >/dev/null 2>&1; then
       echo "SKIPPED: $CXX is present but $emu is not, so the result could be"
       echo "         built and not run. Install qemu-user-static."
+      if [[ "${GRXCP_REQUIRE_HOST_MATRIX:-0}" == "1" ]]; then
+        echo "FAILED: the host matrix is required and cannot run."
+        exit 1
+      fi
       exit 0
     fi
     RUN=("$emu" -L "/usr/$HOST_TRIPLE")
