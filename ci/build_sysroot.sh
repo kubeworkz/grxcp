@@ -43,6 +43,8 @@
 #      fresh clone of main fails to compile against grxgpu's include paths. The
 #      pinned commit is not optional.
 
+# Tier 1 caches the installed sysroot, keyed on a hash of this file.
+
 set -euo pipefail
 
 GRXGPU=""
