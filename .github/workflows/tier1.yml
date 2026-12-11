@@ -1,0 +1,44 @@
+# Tier 1: the mock build. ci/build_mock.sh runs tools/ptx_census.py --self-test,
+# which needs a zstd backend on Python older than 3.14; python3-zstandard is
+# installed for that. The GRX-G100 sysroot is built from a grxgpu checkout
+# because GRXCP links against the installed sysroot, never its source tree.
+name: Tier 1
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tier1-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out grxgpu for the sysroot
+        uses: actions/checkout@v4
+        with:
+          repository: kubeworkz/grxgpu
+          path: grxgpu
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ make pkg-config python3-zstandard
+
+      - name: Build the GRX-G100 sysroot
+        run: ./ci/build_sysroot.sh --grxgpu grxgpu
+
+      - name: Tier 1 build
+        env:
+          VORTEX_PATH: ${{ github.workspace }}/grxgpu/build/install
+        run: ./ci/build_mock.sh
