@@ -139,6 +139,14 @@ echo "==> KERNEL LOOP CENSUS: the checker's own logic, without a toolchain"
 # a planted disassembly with a known spill and a known divergence.
 python3 "$ROOT/ci/check_kernel_loops.py" --self-test
 
+echo
+echo "==> PTX CENSUS: the offline census's own logic, without a GPU or toolkit"
+# tools/ptx_census.py reads fatbins, PTX, SASS dumps and trace logs, so it
+# needs no device. Its self-test builds a fatbin, an ELF and a SASS dump,
+# decodes a fixed zstd frame, and checks the module and launch counts from a
+# fixed trace log.
+python3 "$ROOT/tools/ptx_census.py" --self-test
+
 # Also before the build, and it compiles for four targets of its own. The kernel
 # argument structs are WRITTEN by the host and READ by the device; a disagreement
 # about one offset is not an error anywhere, the kernel just reads the blob where
