@@ -166,6 +166,15 @@ echo "==> PTX CENSUS: the offline census's own logic, without a GPU or toolkit"
 # fixed trace log.
 python3 "$ROOT/tools/ptx_census.py" --self-test
 
+# The strict host matrix must fail on a missing cross compiler, and must not be
+# turned off by the opt-out. Only the native leg runs this, because the test
+# re-enters this script with --host.
+if [[ -z "$HOST_TRIPLE" ]]; then
+  echo
+  echo "==> HOST MATRIX STRICT MODE: a missing cross compiler is a failure"
+  bash "$ROOT/ci/test_require_host_matrix.sh"
+fi
+
 # Also before the build, and it compiles for four targets of its own. The kernel
 # argument structs are WRITTEN by the host and READ by the device; a disagreement
 # about one offset is not an error anywhere, the kernel just reads the blob where
