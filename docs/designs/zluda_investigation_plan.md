@@ -518,35 +518,48 @@ The Linux build has 153 fatbins: 459 PTX images for sm_75/80/90 and 765 cubins
 for sm_86/89/120a/103/121a, or 8,257 kernel instantiations per architecture.
 The earlier Windows DLL row covered one fatbin, not the whole library; this
 build replaces it. `cuobjdump --list-elf` and `nvdisasm` 13.5 disassembled the
-153 sm_86 cubins, which are the code an sm_86 driver runs instead of the older
-PTX. The SASS table is the measurement of the hot kernels:
+153 sm_86, 153 sm_120a and 153 sm_121a cubins, which are the code those drivers
+run instead of the older PTX. The SASS table is the measurement of the hot
+kernels:
 
-| workload | functions | SASS instr | atom | red | mma | IMMA | HMMA | shfl | vote |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| llama.cpp b13146, sm_86 cubins | 8,257 | 8,356,240 | 324 | 94 | 179,840 | 95,748 | 84,092 | 80,711 | 910 |
-| of which matmul, attention and elementwise | 5,766 | 7,522,520 | 14 | 0 | 169,668 | 95,748 | 73,920 | 70,815 | 268 |
-| of which CUB sort, top-k and other | 2,491 | 833,720 | 310 | 94 | 10,172 | 0 | 10,172 | 9,896 | 642 |
+| workload | functions | SASS instr | atom | red | mma | IMMA | HMMA | OMMA | shfl | vote |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| llama.cpp b13146, sm_86 cubins | 8,257 | 8,356,240 | 324 | 94 | 179,840 | 95,748 | 84,092 | 0 | 80,711 | 910 |
+| of which matmul, attention and elementwise | 5,766 | 7,522,520 | 14 | 0 | 169,668 | 95,748 | 73,920 | 0 | 70,815 | 268 |
+| of which CUB sort, top-k and other | 2,491 | 833,720 | 310 | 94 | 10,172 | 0 | 10,172 | 0 | 9,896 | 642 |
+| llama.cpp b13146, sm_120a cubins | 8,257 | 8,259,240 | 314 | 105 | 178,529 | 87,684 | 84,125 | 6,720 | 86,768 | 891 |
+| of which matmul, attention and elementwise | 5,766 | 7,252,936 | 14 | 0 | 168,324 | 87,684 | 73,920 | 6,720 | 76,978 | 228 |
+| llama.cpp b13146, sm_121a cubins | 8,257 | 8,619,320 | 314 | 105 | 194,017 | 102,148 | 84,125 | 7,744 | 86,723 | 891 |
+| of which matmul, attention and elementwise | 5,766 | 7,613,016 | 14 | 0 | 183,812 | 102,148 | 73,920 | 7,744 | 76,933 | 228 |
 
 `--filter 'mul_mat_q|mul_mat_vec|flash|dequant|soft_max|norm|rope|cpy|set_rows'`
-produces the hot row; add `--invert` for the other row. The `mma kinds` line
-produces the IMMA/HMMA split, and the total row is the same command without a
-filter. All 95,748 IMMA are in the hot row; the other row is HMMA only. The hot
-families are `mul_mat_q` (2,632 instantiations, 3,622,664 SASS
-instructions, 95,844 mma, no atomics or shuffles), `flash_attn` (1,743
+produces the hot rows; add `--invert` for the sm_86 other row. The `mma kinds`
+line produces the IMMA/HMMA/OMMA split, and the total rows are the same command
+without a filter. On sm_86, all 95,748 IMMA are in the hot row; the other row is
+HMMA only. On sm_120a and sm_121a, all IMMA and OMMA are in the hot row; the
+remaining functions are HMMA only.
+
+On sm_86, the hot families are `mul_mat_q` (2,632 instantiations, 3,622,664
+SASS instructions, 95,844 mma, no atomics or shuffles), `flash_attn` (1,743
 instantiations, 3,253,672 instructions, 73,824 mma, 35,599 shfl) and
 `mul_mat_vec` (933 instantiations, 520,576 instructions, 33,525 shfl, no mma).
 Each family count is a `--filter <name>` run of the same tool.
-The tensor-core mix is 95,748 IMMA and 84,092 HMMA, with no OMMA or QMMA.
-Quantized matmul is integer tensor-core work, so an emitter that covers only
-HMMA is not enough. SASS does not distinguish wmma from mma; the PTX census
-shows 755,816 `mma` and no `wmma`, so this build does not use the wmma path.
 
-The 324 atomics and 94 reductions are almost all in CUB's radix sort, segmented
-sort and top-k kernels, not in the matmul or attention path: `--filter cub47`
-puts 296 atomics and 78 reductions in 37 CUB functions. The first blocker is
-therefore not atomics: it is the IMMA volume, the 80,711 warp shuffles, and the
-fact that PTX exists only for sm_75/80/90, so the sm_86+ cubins are the only code
-for those architectures. The control is the repo's histogram-atomics and
+The tensor-core mix is 95,748 IMMA and 84,092 HMMA on sm_86, with no OMMA or
+QMMA. Blackwell adds OMMA: 6,720 on sm_120a and 7,744 on sm_121a. IMMA is
+87,684 on sm_120a and 102,148 on sm_121a; HMMA is 84,125 on both Blackwell
+architectures. Quantized matmul is integer tensor-core work, so an emitter that
+covers only HMMA is not enough. SASS does not distinguish wmma from mma; the
+PTX census shows 755,816 `mma` and no `wmma`, so this build does not use the
+wmma path.
+
+On sm_86, the 324 atomics and 94 reductions are almost all in CUB's radix sort,
+segmented sort and top-k kernels, not in the matmul or attention path:
+`--filter cub47` puts 296 atomics and 78 reductions in 37 CUB functions. The
+Blackwell totals are 314 atom and 105 red, with 14 atom and 0 red in the hot
+rows. The first blocker is therefore not atomics: it is the IMMA volume, the
+80,711 to 86,768 warp shuffles, and the fact that PTX exists only for
+sm_75/80/90, so the sm_86+ cubins are the only code for those architectures. The control is the repo's histogram-atomics and
 warp-shuffle kernels, compiled by NVIDIA NVRTC with no toolkit installed.
 Modules per process is still unmeasured: it needs a trace from a running CUDA
 process, which this machine cannot produce without a GPU.
