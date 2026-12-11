@@ -1,7 +1,0 @@
-cmake
-g++
-make
-pkg-config
-python3-zstandard
-g++-riscv64-linux-gnu
-qemu-user-static
