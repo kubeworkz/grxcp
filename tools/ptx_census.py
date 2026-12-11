@@ -52,6 +52,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 import zlib
 from collections import Counter
@@ -110,6 +111,18 @@ ZSTD_HINT = (
     "zstd support is not available; use Python 3.14+, install zstandard "
     "(python -m pip install zstandard), or put zstd on PATH"
 )
+
+TRACE_LOG = """\
+cuInit(0) = 0
+cuModuleLoadData(&module, 0x7f0000000000) = 0
+cuModuleLoadDataEx(&module2, 0x7f0000001000, 0, 0, 0) = 0
+cuModuleGetFunction(&kernel, module, "kernel") = 0
+cuLibraryLoadData(&library, 0x7f0000002000, 0, 0, 0, 0) = 0
+cuLibraryLoadFromFile(&library2, "lib.so", 0, 0, 0, 0) = 0
+cuLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, 0, 0, 0) = 0
+cuLaunchKernelEx(&config, kernel, 0, 0, 0) = 0
+cudaLaunchKernel(kernel, 1, 1, 1, 32, 1, 1, 0, 0, 0) = 0
+"""
 
 SCAN_SUFFIXES = {
     ".fatbin",
@@ -1136,7 +1149,17 @@ Function : hot
     assert image.stats.atom == 1, image
     assert image.stats.shfl == 1, image
     print("self-test: zstd fatbin ok (atom 1, shfl 1, pre-3.14 path)")
-    print("self-test: ok (PTX, fatbin, ELF, SASS)")
+    with tempfile.TemporaryDirectory() as tmp:
+        trace_path = Path(tmp) / "trace.log"
+        trace_path.write_text(TRACE_LOG, encoding="utf-8")
+        trace = trace_counts(trace_path)
+        assert trace["module_loads"] == 4, trace
+        assert trace["launch_calls"] == 3, trace
+        assert trace["modules_per_process"] == 4, trace
+        missing = trace_counts(Path(tmp) / "missing.log")
+        assert "error" in missing, missing
+    print("self-test: trace ok (module_loads 4, launch_calls 3)")
+    print("self-test: ok (PTX, fatbin, ELF, SASS, trace)")
 
 
 def main() -> int:
