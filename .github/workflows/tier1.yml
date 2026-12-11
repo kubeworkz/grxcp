@@ -34,16 +34,12 @@ jobs:
       # The sysroot depends on the grxgpu commit and the builder script, not on
       # this repo's other changes. Key it on both so a push here reuses it, and
       # a grxgpu update or a builder change rebuilds it.
-      - name: Hash the sysroot builder
-        id: builder
-        run: echo "sha=$(sha256sum ci/build_sysroot.sh | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-
       - name: Restore the sysroot
         id: sysroot-cache
         uses: actions/cache/restore@v4
         with:
           path: grxgpu/build/install
-          key: sysroot-${{ runner.os }}-${{ steps.grxgpu.outputs.commit }}-${{ steps.builder.outputs.sha }}
+          key: sysroot-${{ runner.os }}-${{ steps.grxgpu.outputs.commit }}-${{ hashFiles('ci/build_sysroot.sh') }}
 
       - name: Install dependencies
         run: |
@@ -59,7 +55,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: grxgpu/build/install
-          key: sysroot-${{ runner.os }}-${{ steps.grxgpu.outputs.commit }}-${{ steps.builder.outputs.sha }}
+          key: sysroot-${{ runner.os }}-${{ steps.grxgpu.outputs.commit }}-${{ hashFiles('ci/build_sysroot.sh') }}
 
       - name: Tier 1 build
         env:
