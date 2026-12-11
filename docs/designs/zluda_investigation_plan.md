@@ -536,18 +536,22 @@ measurement of the hot kernels:
 | llama.cpp b13146, sm_121a cubins | 8,257 | 8,619,320 | 314 | 105 | 194,017 | 102,148 | 84,125 | 7,744 | 86,723 | 891 |
 | of which matmul, attention and elementwise | 5,766 | 7,613,016 | 14 | 0 | 183,812 | 102,148 | 73,920 | 7,744 | 76,933 | 228 |
 
-The other four architecture rows come from
+All five architecture rows come from
 llama-b13146-bin-ubuntu-cuda-13.5-x64.tar.gz in the same release. From a fresh
 download:
 
 ```sh
 curl -LO https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-ubuntu-cuda-13.5-x64.tar.gz
 tar -xzf llama-b13146-bin-ubuntu-cuda-13.5-x64.tar.gz
+cuobjdump -arch sm_86 -sass llama-b13146/libggml-cuda.so > sass-sm_86.txt
 cuobjdump -arch sm_89 -sass llama-b13146/libggml-cuda.so > sass-sm_89.txt
 cuobjdump -arch sm_103 -sass llama-b13146/libggml-cuda.so > sass-sm_103.txt
 cuobjdump -arch sm_120a -sass llama-b13146/libggml-cuda.so > sass-sm_120a.txt
 cuobjdump -arch sm_121a -sass llama-b13146/libggml-cuda.so > sass-sm_121a.txt
 HOT='mul_mat_q|mul_mat_vec|flash|dequant|soft_max|norm|rope|cpy|set_rows'
+python tools/ptx_census.py --sass sass-sm_86.txt
+python tools/ptx_census.py --sass --filter "$HOT" sass-sm_86.txt
+python tools/ptx_census.py --sass --filter "$HOT" --invert sass-sm_86.txt
 python tools/ptx_census.py --sass sass-sm_89.txt
 python tools/ptx_census.py --sass --filter "$HOT" sass-sm_89.txt
 python tools/ptx_census.py --sass sass-sm_103.txt
