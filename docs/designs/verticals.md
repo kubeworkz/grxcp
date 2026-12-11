@@ -44,8 +44,11 @@ CUDA-Q is in that market layer, not in the math layer. It is NVIDIA's open
 platform for quantum-GPU supercomputing: one program in Python or C++ that
 drives QPUs and GPUs together. The GPU work underneath it is cuQuantum
 simulation, CUDA-Q QEC and CUDA-Q Solvers. It is a good model of a domain SDK.
-It is not a workload for G100. Statevector simulation wants memory and fp64 at
-datacenter scale, and G100 has neither.
+It is not a workload for G100. Statevector simulation wants fp64 and HBM-class
+memory. GRXCP exposes no fp64 path, and rev A of the board plan settles GDDR6
+for the GPU and leaves HBM to the Phase 2 module
+([the board plan](board_program_plan.md), B2). Treat it as out of reach until a
+measurement says otherwise.
 
 ## 2. What GRXCP should copy
 
@@ -78,8 +81,8 @@ before it gets a customer.
 
 | Engine | Good for | Refuses |
 |---|---|---|
-| SIMT (G100) | fp32 control, FFT, sparse, pre/post processing | Nothing it can run, but no fp64 claim |
-| TCU (G100) | fp16 and bf16 matrix work; int8 where the build has it | fp32 GEMM, fp64 |
+| SIMT (G100) | fp32 control, FFT, sparse, pre/post processing | No fp64 path is documented |
+| TCU (G100) | fp16 and bf16 matrix work; int8 where the build has it | fp32 GEMM; no fp64 path |
 | NPU (c930) | int8 GEMM only, through grxblasGemmEx | Kernel launch, fp16, fp32 |
 | PTA | int8 analog GEMM, weights resident on the tile | Anything else, and memory of its own |
 
@@ -98,8 +101,19 @@ cannot live with them is not a candidate.
 - **Warp width.** The width is a build choice: 32 in the flagship
   configuration, four in some GEMM benches. Kernels that assume 32 lanes must
   run only on a 32-wide build, or be refused.
-- **Memory.** The board decides the ceiling. Every kit states the model size,
-  the activation peak and the batch that fit, or it states that they do not.
+- **Memory.** The architecture's memory model calls global memory HBM via L2
+  ([the architecture](grxcp_architecture.md) §5). The board plan's rev A
+  settles GDDR6 for the GPU and DDR5 for the CPU, with HBM left to the Phase 2
+  module, and fixes no capacity ([the board plan](board_program_plan.md), B2).
+  The board decides the ceiling. Every kit states the model size, the
+  activation peak and the batch that fit, or it states that they do not.
+- **FP64.** GRXCP's library surface is fp32, fp16, bf16 and int8. Whether the
+  SIMT core executes scalar fp64 is not established in this tree; a kit that
+  needs it must measure first.
+- **Board I/O.** The current [board plan](board_program_plan.md) and
+  [ICD](board_icd.md) specify the CPU–GPU and GPU–PTA links, power, clocks,
+  resets and debug (JTAG and UART). They specify no camera, audio, RF or video
+  codec interface. A kit that needs one adds it or partners.
 - **Determinism.** Replay is a product feature. A kit that cannot reproduce its
   own output from the same input is not finished.
 
@@ -119,7 +133,7 @@ kit, not for the library behind it.
 | 5 | Industrial automation and machine vision | High | Strong: same vision core | Partial: as 1; PLC protocols on CPU | M | Next |
 | 6 | Signal, RF and 5G/6G | Medium | Strong: grxFFT and deterministic latency | Missing: grxFFT planned | M | Next |
 | 7 | Medical imaging and life sciences | Medium | Medium: int8 imaging; regulation is the cost | Partial: vision planned; export untested | L | Partner |
-| 8 | Scientific simulation and CAE | Medium | Medium: fp32 and bf16; no fp64 | Missing: grxSPARSE planned | L | Partner |
+| 8 | Scientific simulation and CAE | Medium | Medium: fp32 and bf16; no fp64 path | Missing: grxSPARSE planned | L | Partner |
 | 9 | Data analytics and vector search | High | Weak: memory and atomics | Missing: grx::par planned | L | Watch |
 | 10 | Quantum control and simulation | Low | Weak: simulation out of reach; control needs I/O | Missing: no control stack | L | Watch |
 
@@ -141,8 +155,9 @@ gate and the risk that decides it.
 power, on a board a customer can buy.
 
 **Base.** grxDNN for conv, pooling, softmax and layer norm; TCU fp16 for
-transformer backbones; int8 on the NPU and the PTA. Host decode, or a partner
-codec. A thin image helper if the kit needs resize, crop and colour convert.
+transformer backbones; int8 on the NPU and the PTA. The board plan specifies
+no codec, so decode on the host or with a partner block. A thin image helper
+if the kit needs resize, crop and colour convert.
 
 **First kit.** An ONNX Runtime runner with ResNet-50 and YOLOv8n in int8, on a
 recorded stream. The runner reports the engine and the `analogGemm` state for
@@ -152,7 +167,8 @@ every graph node.
 target on the developer board; a memory ceiling.
 
 **Risk.** Conv2d is not built. ONNX Runtime has no GRXCP execution provider
-today. The kit may need to own a runner before it owns a library.
+today. The kit may need to own a runner before it owns a library. The board plan
+specifies no camera interface; the first kit reads a recorded stream.
 
 ### 2. LLM and generative inference
 
@@ -187,7 +203,8 @@ reused many times.
 against a CPU reference; a power proxy on the board.
 
 **Risk.** PTA programming time and drift. Calibration is part of the kit, not a
-separate project. There is no audio I/O on the board yet.
+separate project. The board plan specifies no audio I/O, so the kit needs an
+audio path added.
 
 ### 4. Robotics and autonomy
 
@@ -204,8 +221,9 @@ recorded bag. The same bag runs twice and produces the same output.
 **Gate.** Deadline and latency histogram on the developer board; identical
 output on replay; the same result on simx and rtlsim.
 
-**Risk.** Integration is the cost. Hardware timestamping and real-time I/O are
-board features, not software features.
+**Risk.** Integration is the cost. The board plan specifies no hardware
+timestamping or real-time I/O path, so the kit needs one added; that is a board
+feature, not a software feature.
 
 ### 5. Industrial automation and machine vision
 
@@ -240,8 +258,8 @@ float path, compared stage by stage.
 **Gate.** A stated ULP bound per stage, and bitwise where the reference is
 integer; a deadline histogram; the same result on replay.
 
-**Risk.** grxFFT is not built. There is no RF front end on the board. A telecom
-customer needs a real-time I/O path that this board does not have yet.
+**Risk.** grxFFT is not built. The board plan specifies no RF front end and no
+real-time I/O path, so a telecom customer needs both added.
 
 ### 7. Medical imaging and life sciences
 
@@ -267,7 +285,8 @@ alone.
 near the instrument instead of in a datacenter.
 
 **Base.** SIMT fp32 and bf16; grxSPARSE for sparse solve; grxFFT for spectral
-methods. No fp64. Memory is the ceiling.
+methods. GRXCP has no fp64 path. Rev A is GDDR6, not HBM, and the board plan
+fixes no capacity; measure the ceiling.
 
 **First kit.** One Warp or PhysicsNeMo model exported to ONNX or StableHLO, at
 a size that fits the board, with a sparse solve beside it.
@@ -284,7 +303,8 @@ result may lose the very kernels that made the model fast.
 the edge, where the data is created.
 
 **Base.** grx::par for sort, scan and reduce; grxSPARSE for sparse matrices.
-Global atomics are off in this configuration, and memory is small.
+Global atomics are off in this configuration. Rev A is GDDR6, not HBM, and the
+board plan fixes no capacity; measure the ceiling before choosing a corpus.
 
 **First kit.** Flat and IVF vector search over a fixed corpus, plus a BFS on a
 graph that fits in memory. No dataframe compatibility.
@@ -292,8 +312,9 @@ graph that fits in memory. No dataframe compatibility.
 **Gate.** Recall at k against a CPU reference; queries per second; a memory
 ceiling; deterministic results.
 
-**Risk.** The workloads that need this most also need memory and atomics this
-chip does not have. The CPU is a strong competitor at this size.
+**Risk.** The workloads that need this most also want HBM-class memory, which
+rev A does not have, and atomics this configuration does not have. The CPU is a
+strong competitor at this size.
 
 ### 10. Quantum control and simulation
 
@@ -301,7 +322,8 @@ chip does not have. The CPU is a strong competitor at this size.
 different problems and only the first is near this platform.
 
 **Base.** Real-time control on the GRX930, if a board gives it deterministic
-I/O. Simulation needs fp64 and memory at datacenter scale; G100 has neither.
+I/O; the board plan specifies none. Simulation wants fp64 and HBM-class
+memory. GRXCP has no fp64 path, and rev A is GDDR6, not HBM.
 
 **First kit.** None. A study with a QPU partner comes first. The reusable lesson
 from CUDA-Q is the shape of the PTA SDK: one API, a simulator, a calibration
@@ -352,19 +374,20 @@ promise that the next customer's model will run.
 
 ## 6. What not to build
 
-- **Training at scale.** No NCCL, no multi-GPU fabric, no fp64. This chip is an
+- **Training at scale.** No NCCL and no multi-GPU fabric. This chip is an
   inference and edge device.
-- **Finance and weather.** fp64 and memory bound.
+- **Finance and weather.** They want fp64 and HBM-class memory. GRXCP has no
+  fp64 path, and rev A is GDDR6, not HBM.
 - **Graphics, games and Omniverse.** No ray tracing or graphics stack. That is
   a new silicon and software programme, not a kit.
-- **Video codecs.** No encode or decode hardware. Use the host or a partner
-  block.
+- **Video codecs.** No codec block is specified in the architecture or the
+  board plan. Use the host or a partner block.
 - **Full automotive qualification.** Start with robotics perception, not a
   DRIVE-style certified stack.
-- **CUDA-Q simulation.** Datacenter memory. The useful lesson is the PTA SDK,
-  not the workload.
-- **A cuDF or cuML clone.** The library surface is large, the memory is small,
-  and the CPU is a fair competitor.
+- **CUDA-Q simulation.** HBM-class memory; rev A is GDDR6. The useful lesson is
+  the PTA SDK, not the workload.
+- **A cuDF or cuML clone.** The library surface is large, and the board plan
+  fixes no capacity; the CPU is a fair competitor at this size.
 
 ## 7. What would change this list
 
@@ -388,6 +411,9 @@ Until one of those arrives, this list is a filter, not a commitment.
 - [Adapting ZLUDA's approach](zluda_investigation_plan.md) — module residency
 - [Chip versus board strategy](chip_vs_board_strategy.md) — why the kit ships on
   a board
+- [Board program plan](board_program_plan.md) — B2 memory, the board links, and
+  the I/O the plan leaves open
+- [Board ICD](board_icd.md) — the nine links, power, clocks, resets and debug
 - [NVIDIA CUDA-X libraries](https://developer.nvidia.com/cuda/cuda-x-libraries)
   — the ten families, checked 2026-12-11
 - [NVIDIA CUDA-Q](https://www.nvidia.com/en-us/solutions/quantum-computing/) —
