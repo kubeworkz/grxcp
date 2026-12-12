@@ -1,7 +1,12 @@
 # The wake-word kit
 
-**Status: a plan with a measured M1. M1 has run on the PTA twin. M2 is not
-built. The targets below are proposals unless a measured line says otherwise.**
+**Status: a plan with a measured M1 and M2 built on the TCU. M1 has run on the
+PTA twin. M2's full 120-frame synthetic split ran on a one-cluster, one-core
+`simx` model: TCU top-1 99.17% (119/120), G1 MET, host-clock p50 21.98 s. The
+TCU is 1.69 fp16 quanta from the fp16 reference, so the 4-quanta kernel bound
+is MET; the fp16 reference is 5.43 quanta from fp32, reported as conversion
+error. No developer-board result exists yet. The board gate is open. The targets
+below are proposals unless a measured line says otherwise.**
 
 ## 1. Why this kit first
 
@@ -31,7 +36,7 @@ the evidence bundle.
 | Model | Role | Engine | Notes |
 |---|---|---|---|
 | M1 | PTA proof | PTA | A small int8 MLP on flattened MFCC frames, with two hidden layers and 12 outputs. The model card fixes the width. M1 is 40-64-32-12; the first measured width was 40-32-16-12. |
-| M2 | Product accuracy | G100 TCU (fp16) | The DS-CNN topology of the MLPerf Tiny keyword-spotting reference, fp16 weights and activations, 12 classes. It is not an MLPerf Tiny submission and makes no int8 claim. The model card fixes the topology, licence and float reference. |
+| M2 | Product accuracy | G100 TCU (fp16) | The DS-CNN topology of the MLPerf Tiny keyword-spotting reference, fp16 weights and activations, 12 classes. It is not an MLPerf Tiny submission and makes no int8 claim. [The model card](wake_word_m2_model_card.md) fixes the topology, licence and float reference. |
 
 M1 runs on the PTA with its weights resident on the tile; its operands come
 from the parent GPU's memory, because the tile has none.
@@ -39,16 +44,18 @@ from the parent GPU's memory, because the tile has none.
 M2 runs on the G100 TCU in fp16. Standard and pointwise convolutions are
 im2col on the G100, then `grxblasGemmEx` with fp16 A and B and fp32 C; the kit
 owns im2col and the conversion at each layer boundary. Depthwise convolutions
-are a kit-owned kernel on the G100 SIMT cores: it converts fp16 to fp32,
-computes in fp32 and stores fp16, because the SIMT core's fp16 arithmetic is
-not established and `grx::wmma::half` is storage, not arithmetic. The kit owns
-those conversion helpers and gates them. No NPU, PTA or host fallback.
+are a kit-owned kernel on the G100 SIMT cores: it reads fp32 copies of the fp16
+boundary and the fp16 weights, computes in fp32 and stores fp16, because the
+SIMT core's fp16 arithmetic is not established and `grx::wmma::half` is
+storage, not arithmetic. The copies preserve the fp16 values and remove nine
+conversion calls per output. The kit owns those conversion helpers and gates
+them. No NPU, PTA or host fallback.
 
 **Why fp16 now.** The four paths were compared before this choice:
 
 | Path | Status today | Verdict |
 |---|---|---|
-| TCU int8 | Software built; the current sysroot has `VX_CFG_TCU_INT8_ENABLE` off | Needs a sysroot rebuild, then int8 calibration and requantization. Later variant. |
+| TCU int8 | Software built; the M2 sysroot enables `VX_CFG_TCU_INT8_ENABLE`, but no int8 M2 variant or calibration exists | Needs int8 calibration and requantization. Later variant. |
 | TCU fp16 | On in every build this project makes (cuda_mapping.md 7.19); the fp16 GEMM gate passes on rtlsim | **M2 now.** No sysroot work and no int8 calibration. |
 | NPU (c930) | Design-stage; int8 GEMM only; no kernel launch | Cannot carry conv or depthwise alone, and it is a different device. Reject. |
 | M1 only | PTA twin and a golden from the error model | One model, no TCU proof, and the kit contract requires two or three. M1 stays the first milestone. |
@@ -107,7 +114,7 @@ them before the first run, not after.
 
 | Gate | Pass condition |
 |---|---|
-| G1 Accuracy | M1 and M2 each stay within 1.0 point of their own float reference on the same split; M2's fp16 GEMMs stay inside the ULP bound the model card states; false accepts per hour at the chosen operating point are no more than 2× the reference. |
+| G1 Accuracy | M1 and M2 each stay within 1.0 point of their own float reference on the same split; M2's TCU stays inside the 4-quanta kernel bound the model card states; false accepts per hour at the chosen operating point are no more than 2× the reference. |
 | G2 Latency | p95 ≤ the hop period (real-time factor ≤ 1.0) on the developer board; the hop is fixed in the model card. |
 | G3 PTA | Every M1 PTA GEMM reports `analogGemm`; each layer's sums match `tests/libs/wake_word_m1_golden.txt`, which is generated from the error model, bit for bit, and `tests/libs/test_grxblas_pta.cpp` still holds `tests/libs/pta_gemm_golden.txt` for the library gate; calibration drift stays inside the band the error model states. |
 | G4 Determinism | Two runs on the same input give the same output hash; simx and rtlsim agree. |
@@ -266,6 +273,57 @@ cmake --build build-mock/cmake-m1 --target test_wake_word_m1
 The last block rebuilds the strict check and writes the recorded 128x64 bundle
 again. For 40-32-16-12, use `H1 = 32` and `H2 = 16`; for the other draws,
 change `--seed` to 0x2b to 0x2e.
+
+### M2 status (2026-12-12)
+
+M2 is built. The fixture and model are `tests/libs/wake_word_m2_fixture.py`:
+the MLPerf Tiny DS-CNN topology, 16,844 parameters, fp16 boundaries and fp32
+accumulation, twelve classes. The standard and pointwise layers are im2col then
+`grxblasGemmEx` with fp16 A and B and fp32 C; the three depthwise layers are
+`tests/libs/wake_word_m2_kernels.cpp` on the SIMT cores, with fp32 copies of the
+fp16 boundary and weights, fp32 math and fp16 out. `tests/libs/test_wake_word_m2.cpp`
+is the gate, and the model card is
+[the M2 model card](wake_word_m2_model_card.md). The 480 training frames are not
+stored: the generator reproduces them from seed 11, and
+`tests/libs/wake_word_m2_train_manifest.txt` records the count, seed and
+canonical-row hash. The generator asserts that hash; the test checks that the
+manifest's hash matches the fixture's.
+
+The sysroot was built from the local grxgpu checkout with
+`-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_INT8_ENABLE
+-DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1`, and
+`ci/build_kernel.sh` reports `TCU_FP16_ENABLED 1` and `EXT_DXA_ENABLED 1`.
+Against it the test reports the fp16 tensor type, loads both modules, and its
+device fp16 conversion probe matches the host.
+
+Measured on the synthetic fixture: fp32 99.17%, fp16 99.17%, and the G100 TCU
+99.17% (119/120 held out); G1 is MET. This is a pipeline number on synthetic
+frames, not speech.
+
+**The 4 ULP numerical check is a kernel check, and it passes.** On the full
+split the TCU is 1.69 fp16 quanta from the fp16 reference at the largest logit
+(0.00165236 at 1.34448), inside the 4-quanta bound. The fp16 reference is 5.43
+quanta from fp32 (0.00530033); that is model-conversion error and is reported,
+not gated at 4. The gate's weights-only control moves the logits by 2.91 quanta
+with every activation in fp32, so a 4-quanta end-to-end conversion bound had no
+derivation.
+
+The full split now runs on `simx`: the kit kernels cap each launch at one CTA
+and use a grid-stride loop, the depthwise and pool kernels read fp32 copies of
+the fp16 boundary, and the depthwise weights are fp32 copies of the fp16 values.
+The sysroot is a one-cluster, one-core model with 16 warps; the device reports
+1 core, `maxThreadsPerBlock` 64 and warp size 4. The full run took about 50
+minutes. Host-clock latency for batch 1 (warmup 3, 20 runs) is p50 21.98 s,
+p95 30.54 s, p99 34.26 s. The host was not idle: the desktop and agent
+processes used about one core of twelve in a sample. An earlier run gave p50
+21.75 s, p95 33.00 s, p99 36.84 s; the rerun's p50 was 0.23 s higher, while
+p95 and p99 fell. That is a simulator wall-clock, not G2 and not a device
+result. The generated bundle is under `build-real/wake-word-m2`, with
+`E2_accuracy.txt`, `E3_latency.txt` and `manifest.txt`.
+
+**Not measured: the developer board's accuracy, latency and cycles.** The board
+gate is open. The tier-2 gate runs only with `GRXCP_RUN_M2=1` because the full
+simulated split takes about 50 minutes.
 
 ## 6. Evidence bundle
 
