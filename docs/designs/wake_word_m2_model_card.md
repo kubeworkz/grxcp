@@ -1,12 +1,14 @@
 # Wake-word M2 model card
 
 **Status: built. The full 120-frame synthetic split ran on a one-cluster,
-one-core `simx` model (16 warps, 64 harts): TCU top-1 99.17% (119/120), G1
-MET, host-clock latency p50 21.98 s. The TCU is 1.69 fp16 quanta from the fp16
-reference at the largest logit; the 4-quanta kernel bound is MET. The fp16
-reference is 5.43 quanta from fp32; that is model-conversion error and is
-reported, not gated at 4. No developer-board result exists; the board gate is
-open.** The references below are on a synthetic fixture, not speech.
+one-core `simx` model (16 warps, 64 harts): TCU top-1 99.17% (119/120), the
+G1 accuracy check MET, host-clock latency p50 21.98 s. The TCU is 1.69 fp16
+quanta from the fp16 reference at the largest logit; the 4-quanta kernel bound
+is MET. The fp16 reference is 5.43 quanta from fp32; that is model-conversion
+error and is reported, not gated at 4. The false-accept clause of G1 is not
+measured: the synthetic split has no negative set. No developer-board result
+exists; the board gate is open.** The references below are on a synthetic
+fixture, not speech.
 
 ## Model
 
@@ -62,12 +64,13 @@ third-party audio is used.
 |---|---|
 | fp32 forward pass | 99.17% (119/120) |
 | fp16 boundaries, fp32 accumulate | 99.17% (119/120) |
-| G100 TCU, one-cluster `simx` model | 99.17% (119/120); G1 MET |
+| G100 TCU, one-cluster `simx` model | 99.17% (119/120); G1 accuracy MET |
 
 All are recomputed by `tests/libs/test_wake_word_m2.cpp` from the model and
 frames in the tree. The TCU row is the functional simulator, not the board; on
-it the TCU and both references agree on every held-out frame's decision. G1 asks
-the device to stay within 1.0 point of the fp32 reference.
+it the TCU and both references agree on every held-out frame's decision. The G1
+accuracy check asks the device to stay within 1.0 point of the fp32 reference;
+the gate's false-accept clause is not measured because there is no negative set.
 
 ## Numerics
 
@@ -91,8 +94,8 @@ by **2.91 quanta** (0.00284068). The GAP boundary then feeds a dense head whose
 |w| column sums reach 113, so a worst-case rounding of that one boundary alone
 can move a logit by **56.5 quanta**. A 4-quanta end-to-end conversion bound has
 no derivation; the measured 5.43 is consistent with fp16 storage, and all three
-paths agree on every held-out decision. G1's 1.0 point is the accuracy gate;
-the 4 ULP bound is the kernel gate.
+paths agree on every held-out decision. G1's 1.0 point is the accuracy check;
+the 4 ULP bound is the kernel check.
 
 The host reference is reproducible: every product and sum is stored as a
 separate fp32 value (`mul_add` in the test), so FMA contraction cannot change a
@@ -104,9 +107,9 @@ bound did not move.
 ## Operating point and limits
 
 The only metric fixed here is top-1 on the 120-frame synthetic split. There is
-no negative set, so false accepts per hour and a false-reject operating point
-are **not measured**. The window is 49 x 10 frames; the hop is not fixed because
-no board latency exists to compare it against.
+no negative set, so false accepts per hour, a false-reject operating point and
+G1's false-accept clause are **not measured**. The window is 49 x 10 frames;
+the hop is not fixed because no board latency exists to compare it against.
 
 The full split now runs on a one-cluster, one-core `simx` model with 16 warps,
 4 threads per warp and 64 harts. The device reports 1 core,

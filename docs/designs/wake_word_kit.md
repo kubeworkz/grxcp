@@ -2,11 +2,13 @@
 
 **Status: a plan with a measured M1 and M2 built on the TCU. M1 has run on the
 PTA twin. M2's full 120-frame synthetic split ran on a one-cluster, one-core
-`simx` model: TCU top-1 99.17% (119/120), G1 MET, host-clock p50 21.98 s. The
-TCU is 1.69 fp16 quanta from the fp16 reference, so the 4-quanta kernel bound
-is MET; the fp16 reference is 5.43 quanta from fp32, reported as conversion
-error. No developer-board result exists yet. The board gate is open. The targets
-below are proposals unless a measured line says otherwise.**
+`simx` model: TCU top-1 99.17% (119/120), the G1 accuracy check MET, host-clock
+p50 21.98 s. The TCU is 1.69 fp16 quanta from the fp16 reference, so the
+4-quanta kernel bound is MET; the fp16 reference is 5.43 quanta from fp32,
+reported as conversion error. The false-accept clause of G1 is not measured:
+the synthetic split has no negative set. No developer-board result exists yet.
+The board gate is open. The targets below are proposals unless a measured line
+says otherwise.**
 
 ## 1. Why this kit first
 
@@ -297,8 +299,9 @@ Against it the test reports the fp16 tensor type, loads both modules, and its
 device fp16 conversion probe matches the host.
 
 Measured on the synthetic fixture: fp32 99.17%, fp16 99.17%, and the G100 TCU
-99.17% (119/120 held out); G1 is MET. This is a pipeline number on synthetic
-frames, not speech.
+99.17% (119/120 held out); the G1 accuracy check is MET. The false-accept
+clause is not measured because the split has no negative set. This is a
+pipeline number on synthetic frames, not speech.
 
 **The 4 ULP numerical check is a kernel check, and it passes.** On the full
 split the TCU is 1.69 fp16 quanta from the fp16 reference at the largest logit
