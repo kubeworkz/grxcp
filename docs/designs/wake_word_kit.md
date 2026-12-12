@@ -1,7 +1,7 @@
 # The wake-word kit
 
-**Status: a plan. Nothing is built. The targets below are proposals, not
-measurements.**
+**Status: a plan with a measured M1. M1 has run on the PTA twin. M2 is not
+built. The targets below are proposals unless a measured line says otherwise.**
 
 ## 1. Why this kit first
 
@@ -30,7 +30,7 @@ the evidence bundle.
 
 | Model | Role | Engine | Notes |
 |---|---|---|---|
-| M1 | PTA proof | PTA | A small int8 MLP on flattened MFCC frames, with two hidden layers and 12 outputs. The model card fixes the width. |
+| M1 | PTA proof | PTA | A small int8 MLP on flattened MFCC frames, with two hidden layers and 12 outputs. The model card fixes the width; the measured width is 40-32-16-12. |
 | M2 | Product accuracy | G100 TCU (fp16) | The DS-CNN topology of the MLPerf Tiny keyword-spotting reference, fp16 weights and activations, 12 classes. It is not an MLPerf Tiny submission and makes no int8 claim. The model card fixes the topology, licence and float reference. |
 
 M1 runs on the PTA with its weights resident on the tile; its operands come
@@ -109,11 +109,45 @@ them before the first run, not after.
 |---|---|
 | G1 Accuracy | M1 and M2 each stay within 1.0 point of their own float reference on the same split; M2's fp16 GEMMs stay inside the ULP bound the model card states; false accepts per hour at the chosen operating point are no more than 2× the reference. |
 | G2 Latency | p95 ≤ the hop period (real-time factor ≤ 1.0) on the developer board; the hop is fixed in the model card. |
-| G3 PTA | Every M1 PTA GEMM reports `analogGemm`; the output matches `tests/libs/pta_gemm_golden.txt` bit for bit; calibration drift stays inside the band the error model states. |
+| G3 PTA | Every M1 PTA GEMM reports `analogGemm`; each layer's sums match the M1 golden file generated from the error model bit for bit, and `tests/libs/test_grxblas_pta.cpp` still holds `tests/libs/pta_gemm_golden.txt` for the library gate; calibration drift stays inside the band the error model states. |
 | G4 Determinism | Two runs on the same input give the same output hash; simx and rtlsim agree. |
 | G5 Memory | Model and activation peak fit the board's measured ceiling with 20% headroom. |
 | G6 Honesty | No silent fallback; every new gap is in the gap register; no "CUDA support" claim. |
 | G7 Packaging | Clean checkout, one command, dataset checksum; runs on the developer board. |
+
+### M1 measured on the twin (2026-12-11)
+
+M1 ran on the PTA chiplet's digital twin at 128x64 and 256x64. The fixture is
+synthetic: 12 classes of 4 x 10 band patterns, 480 frames to train and 240 held
+out. Speech Commands v2 is not in this tree. These are pipeline numbers, not a
+speech accuracy, and the bundle says so on every page. Each layer's ADC shift is
+fitted on the 480 training frames only, so the held-out frames do not choose the
+setting that is scored on them.
+
+| Run | Float reference | int8 CPU | PTA | G1 |
+|---|---|---|---|---|
+| 128x64, v1 board allowances | 91.25% | 91.25% | 87.50% | **not met**, 3.75 points down |
+| 128x64, quantizers only | 91.25% | 91.25% | 90.42% | met, 0.83 points down |
+| 256x64, v1 board allowances | 91.25% | 91.25% | 87.50% | **not met**, 3.75 points down |
+
+The golden diff is clean: 0 of 2880 final sums differ from the model, and 0 of
+7680, 3840 and 2880 layer sums differ on the three layers. Each run issues three
+GEMMs, indices 0..2, and every one reports `analogGemm` with the tile present,
+`calibrationValid` 0, `loopModes` 0 and no ADC saturations. Drift is off, so the
+run has no calibration interval.
+
+The finding is the red row: the v1 budget costs 3.75 points on a 40-input MLP,
+and G1 allows 1.0. The quantizer-only run isolates the path from that noise and
+lands inside the gate. The next step is a wider model or a budget decision, not
+a wider gate. The board plan's version 1 allowances are unchanged.
+
+Evidence is in build-mock/wake-word-m1, build-mock/wake-word-m1-quant and
+build-mock/wake-word-m1-256x64: E2_accuracy.txt, E5_pta.txt, analog_gemm.log,
+golden_diff.txt, the golden and device files, and manifest.txt. Each manifest
+names `tests/libs/wake_word_m1_train.txt` with its frame count, as the input
+that fixes the ADC shifts. The runs are from `tests/libs/test_wake_word_m1.cpp`;
+the training frames, the held-out frames and the model come from
+`tests/libs/wake_word_m1_fixture.py`.
 
 ## 6. Evidence bundle
 
@@ -135,7 +169,8 @@ The kit is done when the bundle exists and the owner signs it.
 ## 7. Limits
 
 The first version is 16 kHz mono, one wake word, 12 classes, and a recorded
-stream. It does not train, does not decode a live microphone, and does not
+stream. M1's measured run uses a synthetic fixture, not recorded speech, so its
+top-1 is not a speech result. It does not train, does not decode a live microphone, and does not
 claim a power figure without a rail measurement. M2 is fp16: it is not an int8
 result and not an MLPerf Tiny submission. It needs the TCU fp16 path, which the
 current sysroot has; if the device does not report fp16, M2 refuses. An int8

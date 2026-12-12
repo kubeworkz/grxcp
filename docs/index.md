@@ -54,8 +54,9 @@
 - [CUDA-X review and the ten verticals](designs/verticals.md) — **a proposal,
   no kit built**: the CUDA-X library families, ten software verticals for
   GRXCP, the fit table, and the one-page contract every kit must meet
-- [Wake-word kit plan](designs/wake_word_kit.md) — **a plan, nothing built**:
-  the first vertical kit, its two models, benchmark, gates and evidence bundle
+- [Wake-word kit plan](designs/wake_word_kit.md) — **a plan; M1 measured on the
+  PTA twin, M2 not built**: the first vertical kit, its two models, benchmark,
+  gates and evidence bundle
 
 ## Libraries
 
