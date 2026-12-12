@@ -509,6 +509,52 @@ else
 fi
 
 echo
+echo "==> WAKE-WORD M2: fp16 DS-CNN, im2col + GemmEx + SIMT depthwise"
+# The kit's gate (docs/designs/wake_word_kit.md): standard and pointwise
+# convolutions are im2col then grxblasGemmEx with fp16 A and B and fp32 C; the
+# depthwise layers are the kit's own SIMT kernel. The module goes in slot 1
+# because grxBLAS's image is at slot 0 and two images cannot share a base.
+#
+# The test writes build-real/wake-word-m2: E2 accuracy and E3 latency. Its
+# latency is SIMX HOST WALL-CLOCK and says so; G2 still needs the board.
+if [[ "${GRXCP_RUN_M2:-0}" != "1" ]]; then
+  echo "SKIPPED: set GRXCP_RUN_M2=1; simx takes tens of minutes for the accuracy split."
+elif ! "$BUILD/grx-smi" 2>/dev/null | grep -q 'capabilities.*tensor'; then
+  echo "SKIPPED: this device reports no tensor unit."
+elif [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
+  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+else
+  "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" --slot 1 \
+    "$ROOT/tests/libs/wake_word_m2_kernels.cpp" \
+    -o "$BUILD/wake_word_m2_kernels.vxbin" >/dev/null
+  $CXX $CXXFLAGS -I"$ROOT/tests/unit" -c "$ROOT/tests/libs/test_wake_word_m2.cpp" \
+    -o "$BUILD/test_wake_word_m2.o"
+  $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/test_wake_word_m2.o" $LIBS \
+    -o "$BUILD/test_wake_word_m2"
+  # The host reference must not depend on compiler contraction: --reference-only
+  # computes it without a device, so a second build with -ffp-contract=off is a
+  # cheap guard against a future source change that makes the number build-
+  # dependent. The 4-quanta bound is a kernel bound and does not move.
+  $CXX $CXXFLAGS -ffp-contract=off -I"$ROOT/tests/unit" \
+    -c "$ROOT/tests/libs/test_wake_word_m2.cpp" \
+    -o "$BUILD/test_wake_word_m2_nocontract.o"
+  $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/test_wake_word_m2_nocontract.o" $LIBS \
+    -o "$BUILD/test_wake_word_m2_nocontract"
+  ref_default="$("$BUILD/test_wake_word_m2" --reference-only 2>/dev/null | tail -1)"
+  ref_off="$("$BUILD/test_wake_word_m2_nocontract" --reference-only 2>/dev/null | tail -1)"
+  if [[ "$ref_default" != "$ref_off" ]]; then
+    echo "FAIL: the host fp16 reference depends on FMA contraction" >&2
+    printf '  default: %s\n  off:     %s\n' "$ref_default" "$ref_off" >&2
+    exit 1
+  fi
+  echo "reference-only agrees with and without FMA contraction"
+  rc=0
+  WAKE_WORD_M2_MODULE="$BUILD/wake_word_m2_kernels.vxbin" \
+    "$BUILD/test_wake_word_m2" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
+fi
+
+echo
 echo "==> SGEMM_RB GATE: the register-blocked kernel against the reference one"
 # The tuned sgemm is a SEPARATE entry point, not an edit of the reference, and
 # that is what lets the reference be its oracle: both kernels run on the device

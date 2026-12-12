@@ -1,0 +1,7 @@
+# wake-word M2 training-set manifest, version 1. SYNTHETIC, not Speech Commands.
+# The 480 frames are generated from seed 11 and are not stored.
+# The hash is over the canonical rows: label and 49 x 10 values,
+# formatted as the old text file formatted them.
+train 480 h 49 w 10 classes 12
+train_sha256 e7bd7727138513e260eb21a6fd40ae89b54f7a2f507018bf8f187edadbcaf104
+generator tests/libs/wake_word_m2_fixture.py seed 11

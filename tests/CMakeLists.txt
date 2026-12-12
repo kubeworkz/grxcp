@@ -130,7 +130,7 @@ foreach(src ${LIB_TEST_SRC})
     if(GRXCP_ENABLE_PTA AND _src_text MATCHES "pta_twin_adapter\\.h")
       target_link_libraries(${name} PRIVATE pta_chiplet_twin)
     endif()
-    if(name STREQUAL "test_wake_word_m1")
+    if(name MATCHES "^test_wake_word_")
       target_compile_definitions(${name} PRIVATE
           "GRXCP_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
     endif()
