@@ -30,7 +30,7 @@ the evidence bundle.
 
 | Model | Role | Engine | Notes |
 |---|---|---|---|
-| M1 | PTA proof | PTA | A small int8 MLP on flattened MFCC frames, with two hidden layers and 12 outputs. The model card fixes the width; the measured width is 40-32-16-12. |
+| M1 | PTA proof | PTA | A small int8 MLP on flattened MFCC frames, with two hidden layers and 12 outputs. The model card fixes the width. The first measured width was 40-32-16-12; the width sweep chose 40-64-32-12. |
 | M2 | Product accuracy | G100 TCU (fp16) | The DS-CNN topology of the MLPerf Tiny keyword-spotting reference, fp16 weights and activations, 12 classes. It is not an MLPerf Tiny submission and makes no int8 claim. The model card fixes the topology, licence and float reference. |
 
 M1 runs on the PTA with its weights resident on the tile; its operands come
@@ -138,8 +138,8 @@ run has no calibration interval.
 
 The finding is the red row: the v1 budget costs 3.75 points on a 40-input MLP,
 and G1 allows 1.0. The quantizer-only run isolates the path from that noise and
-lands inside the gate. The next step is a wider model or a budget decision, not
-a wider gate. The board plan's version 1 allowances are unchanged.
+lands inside the gate. The width and budget sweep below chose the wider model,
+not a wider gate. The board plan's version 1 allowances are unchanged.
 
 Evidence is in build-mock/wake-word-m1, build-mock/wake-word-m1-quant and
 build-mock/wake-word-m1-256x64: E2_accuracy.txt, E5_pta.txt, analog_gemm.log,
@@ -148,6 +148,54 @@ names `tests/libs/wake_word_m1_train.txt` with its frame count, as the input
 that fixes the ADC shifts. The runs are from `tests/libs/test_wake_word_m1.cpp`;
 the training frames, the held-out frames and the model come from
 `tests/libs/wake_word_m1_fixture.py`.
+
+### Width and budget sweep (2026-12-12)
+
+The sweep asks which way meets G1: a wider M1, or a cheaper tile. Each point
+ran the same 240 held-out frames on the 128x64 tile at seeds 0x2a to 0x2e, from
+`tests/libs/test_wake_word_m1.cpp` with its `--seed` and `--impair` flags. The
+table gives the mean top-1 of the five draws and the gap to the model's own
+float reference. G1 stays at 1.0 point.
+
+| Option | Float reference | PTA, mean of 5 | Gap | G1 |
+|---|---|---|---|---|
+| v1 budget, 40-32-16-12 | 91.25% | 86.42% | 4.83 | 0 of 5 |
+| v1 budget, 40-48-24-12 | 94.17% | 93.67% | 0.50 | 3 of 5 |
+| v1 budget, 40-64-32-12 | 99.17% | 99.00% | 0.17 | 5 of 5 |
+| v1 minus the programming error | 91.25% | 86.33% | 4.92 | 0 of 5 |
+| v1 minus crosstalk | 91.25% | 87.17% | 4.08 | 0 of 5 |
+| v1 minus thermal and shot | 91.25% | 87.42% | 3.83 | 0 of 5 |
+| no analog noise at all | 91.25% | 90.42% | 0.83 | 5 of 5 |
+
+The budget rows do not close the gap. Dropping any one v1 row leaves 3.83
+points or more. The quantizer-only run passes with 0.83, but it turns every
+analog impairment off, and no board row does that. The board plan's version 2
+halves the two noise rows, so it is bounded by the 1.0 point that removing both
+buys, and cannot close 4.83.
+
+The widths cost this:
+
+| Model | Multiply-adds per frame | Relative | Layer sums per 240 frames | int8 weight bytes |
+|---|---|---|---|---|
+| 40-32-16-12 | 1,984 | 1.00 | 14,400 | 1,984 |
+| 40-48-24-12 | 3,360 | 1.69 | 20,160 | 3,360 |
+| 40-64-32-12 | 4,992 | 2.52 | 25,920 | 4,992 |
+
+**M1's chosen width is 40-64-32-12.** It is the only width that met G1 on all
+five draws, and it raises the mean PTA top-1 by 12.58 points over today's
+40-32-16-12. It costs 2.52 times the multiply-adds and fits the 128-row tile.
+40-48-24-12 costs 1.69 times and passes 3 of 5, so it does not hold the gate
+across draws. G1 stays at 1.0 point and the v1 budget stays as it is; nothing
+here moves a board row.
+
+The limits hold. The fixture is not speech. The 64x32 model fits it almost
+perfectly: 99.79% of training frames and 99.17% of held-out frames, where one
+held-out frame is 0.42 points, so the 0.17-point gap is inside one frame. The
+width must be re-measured on Speech Commands v2 before the M1 gate is signed.
+The test pins the model shape at 40-32-16-12 today, so the width change moves
+that check, the model card, the fixtures and the goldens together. The sweep
+reuses the bundle path, so the recorded bundle above is the v1 run; a wide row
+needs the shape check widened and the fixtures regenerated.
 
 ## 6. Evidence bundle
 
