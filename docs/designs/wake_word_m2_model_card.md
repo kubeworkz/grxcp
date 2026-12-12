@@ -108,8 +108,13 @@ bound did not move.
 
 The only metric fixed here is top-1 on the 120-frame synthetic split. There is
 no negative set, so false accepts per hour, a false-reject operating point and
-G1's false-accept clause are **not measured**. The window is 49 x 10 frames;
-the hop is not fixed because no board latency exists to compare it against.
+G1's false-accept clause are **not measured**. The window is 49 time frames of
+10 coefficients at a 10 ms frame period, or 490 ms. The hop is **20 ms**: the
+product is an always-on detector, so it makes one decision per 20 ms, or 50 a
+second, and the input advances by two frames. A 20 ms hop runs half as often as
+a 10 ms hop, which suits an always-on device. On the developer board, G2 asks
+p95 to be at most 20 ms, a real-time factor of at most 1.0. The hop is the
+interval between decisions, not the 490 ms window.
 
 The full split now runs on a one-cluster, one-core `simx` model with 16 warps,
 4 threads per warp and 64 harts. The device reports 1 core,
