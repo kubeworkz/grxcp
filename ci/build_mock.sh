@@ -768,7 +768,7 @@ else
        -DGRXCP_VORTEX_INCLUDE_DIR="$VORTEX_INCLUDE" \
        > "$BUILD/cmake-pta.log" 2>&1 ||
      ! cmake --build "$BUILD/cmake-pta" -j"$(nproc 2>/dev/null || echo 4)" \
-       --target test_pta_chiplet_device test_grxblas_pta_chiplet grx-smi \
+       --target test_pta_chiplet_device test_grxblas_pta_chiplet test_wake_word_m1 grx-smi \
        >> "$BUILD/cmake-pta.log" 2>&1; then
     echo "  FAIL  -DGRXCP_ENABLE_PTA=ON does not build."
     grep -E "error:|Error|CMake Error" "$BUILD/cmake-pta.log" | head -8 |
@@ -833,6 +833,29 @@ else
       fi
       tail -1 "$log"
     done
+  done
+
+  # THE WAKE-WORD M1 GATE (docs/designs/wake_word_kit.md). Its golden is in the
+  # tree and was generated from the error model, so this runs on a clean
+  # checkout with no --regenerate step. A skip is a failure here: the PTA
+  # backend, the twin and the tile model are all in this configuration.
+  echo
+  echo "==> WAKE-WORD M1 GATE: an int8 MLP on the twin, against the tree's golden"
+  for tile in 128x64 256x64; do
+    log="$BUILD/wake-word-m1.$tile.log"
+    echo "--- test_wake_word_m1 on a $tile tile"
+    if "$BUILD/cmake-pta/tests/test_wake_word_m1" "$tile" > "$log" 2>&1; then rc=0; else rc=$?; fi
+    grep -E '^  (ok|FAIL|note) ' "$log" | sed 's/^/  /'
+    if [[ $rc -ne 0 ]]; then
+      [[ $rc -eq 77 ]] && echo "  FAIL  the gate SKIPPED. A PTA build has the backend and the twin; it must run."
+      echo "FAILED: the wake-word M1 gate on a $tile tile (exit $rc)"
+      exit 1
+    fi
+    if ! grep -q "tile $tile " "$log"; then
+      echo "  FAIL  the gate was asked for a $tile tile, and its device does not report one."
+      exit 1
+    fi
+    tail -1 "$log"
   done
 fi
 

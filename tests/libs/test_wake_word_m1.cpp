@@ -32,6 +32,10 @@
 //   test_wake_word_m1 --seed 0x?? [tile]     run with an explicit error-model seed
 //   test_wake_word_m1 --regenerate [tile]    write the golden from the model
 //
+// THE GOLDEN IS IN THE TREE. tests/libs/wake_word_m1_golden.txt is generated
+// from the error model by --regenerate, never by hand and never from a device,
+// so a clean checkout holds the gate with no --regenerate step.
+//
 // The bundle goes to build-mock/wake-word-m1, or -256x64 for the first tile.
 // A model is not hardware: every number says it came from the twin.
 
@@ -547,9 +551,9 @@ int main(int argc, char** argv) {
         in_scale = model.layers[li].out_scale;
       }
     }
-    write_logits(join_path(bundle, "wake_word_m1_golden.txt"), c, n, classes, note);
+    write_logits(join_path(data_dir, "wake_word_m1_golden.txt"), c, n, classes, note);
     std::printf("wrote %s from the error model, %d sums\n",
-                join_path(bundle, "wake_word_m1_golden.txt").c_str(), n * classes);
+                join_path(data_dir, "wake_word_m1_golden.txt").c_str(), n * classes);
     return 0;
   }
 
@@ -654,9 +658,9 @@ int main(int argc, char** argv) {
   }
 
   std::vector<int32_t> golden;
-  if (!read_logits(join_path(bundle, "wake_word_m1_golden.txt"), &golden)) {
+  if (!read_logits(join_path(data_dir, "wake_word_m1_golden.txt"), &golden)) {
     std::printf("FAIL: %s is missing; run --regenerate first\n",
-                join_path(bundle, "wake_word_m1_golden.txt").c_str());
+                join_path(data_dir, "wake_word_m1_golden.txt").c_str());
     return 1;
   }
   const int golden_bad = diff_logits(golden, device_final,
@@ -774,7 +778,8 @@ int main(int argc, char** argv) {
     out << "training frames: tests/libs/wake_word_m1_train.txt, " << tn
         << " frames, the input the ADC shifts are fitted on\n";
     out << "model: tests/libs/wake_word_m1_model.txt\n";
-    out << "golden: wake_word_m1_golden.txt, from the model, " << n * classes << " sums\n";
+    out << "golden: tests/libs/wake_word_m1_golden.txt, from the model, " << n * classes
+        << " sums\n";
     out << "bundle: " << bundle << "\n";
   }
 

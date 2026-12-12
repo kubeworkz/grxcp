@@ -109,7 +109,7 @@ them before the first run, not after.
 |---|---|
 | G1 Accuracy | M1 and M2 each stay within 1.0 point of their own float reference on the same split; M2's fp16 GEMMs stay inside the ULP bound the model card states; false accepts per hour at the chosen operating point are no more than 2× the reference. |
 | G2 Latency | p95 ≤ the hop period (real-time factor ≤ 1.0) on the developer board; the hop is fixed in the model card. |
-| G3 PTA | Every M1 PTA GEMM reports `analogGemm`; each layer's sums match the M1 golden file generated from the error model bit for bit, and `tests/libs/test_grxblas_pta.cpp` still holds `tests/libs/pta_gemm_golden.txt` for the library gate; calibration drift stays inside the band the error model states. |
+| G3 PTA | Every M1 PTA GEMM reports `analogGemm`; each layer's sums match `tests/libs/wake_word_m1_golden.txt`, which is generated from the error model, bit for bit, and `tests/libs/test_grxblas_pta.cpp` still holds `tests/libs/pta_gemm_golden.txt` for the library gate; calibration drift stays inside the band the error model states. |
 | G4 Determinism | Two runs on the same input give the same output hash; simx and rtlsim agree. |
 | G5 Memory | Model and activation peak fit the board's measured ceiling with 20% headroom. |
 | G6 Honesty | No silent fallback; every new gap is in the gap register; no "CUDA support" claim. |
@@ -148,19 +148,25 @@ board plan's version 1 allowances are unchanged.
 
 The 40-32-16-12 rows are the 2026-12-11 record, and their bundles are gone:
 the width change reran build-mock/wake-word-m1, build-mock/wake-word-m1-quant
-and build-mock/wake-word-m1-256x64 on 40-64-32-12, and no copy of the old
+and build-mock/wake-word-m1-256x64 on 40-64-32-12, and no copy of their
 goldens or E2 pages is in the tree. The recipe in the sweep section with
 `H1 = 32` and `H2 = 16`, at seed 0x2A and the tile and mask each row names,
 reproduces them.
 
 Evidence is in build-mock/wake-word-m1, build-mock/wake-word-m1-quant and
 build-mock/wake-word-m1-256x64: E2_accuracy.txt, E5_pta.txt, analog_gemm.log,
-golden_diff.txt, the golden and device files, and manifest.txt. The goldens are
-bundle files: `--regenerate` writes them, and a clean checkout has none until
-it runs. Each manifest names `tests/libs/wake_word_m1_train.txt` with its frame
-count, as the input that fixes the ADC shifts. The runs are from `tests/libs/test_wake_word_m1.cpp`;
+golden_diff.txt, the device file, and manifest.txt. The 40-64-32-12 golden is
+`tests/libs/wake_word_m1_golden.txt`, in the tree; `--regenerate` rewrites it
+from the error model, and the old 40-32-16-12 goldens are gone. That golden is
+the v1 configuration at seed 0x2A; a run with another mask, seed or width
+writes its own with `--regenerate`, and the tree file goes back afterwards.
+Each manifest
+names `tests/libs/wake_word_m1_train.txt` with its frame count, as the input
+that fixes the ADC shifts. The runs are from `tests/libs/test_wake_word_m1.cpp`;
 the training frames, the held-out frames and the model come from
-`tests/libs/wake_word_m1_fixture.py`.
+`tests/libs/wake_word_m1_fixture.py`. Tier 1 builds the test in the PTA
+configuration and runs it on both tiles, so a clean checkout holds the golden
+gate without `--regenerate`.
 
 ### Width and budget sweep (2026-12-12)
 
@@ -207,11 +213,10 @@ The limits hold. The fixture is not speech. The 64x32 model fits it almost
 perfectly: 99.79% of training frames and 99.17% of held-out frames, where one
 held-out frame is 0.42 points, so the 0.42-point gap on the recorded run is one
 frame. The width must be re-measured on Speech Commands v2 before the M1 gate
-is signed. The test pins the model shape at 40-64-32-12, and the model and
-frames in the tree are the ones this run used. The goldens are not in the tree:
-they are bundle files, and `--regenerate` writes them. The sweep reuses the
-bundle path, so another row overwrites the recorded bundles until they are
-regenerated at 40-64-32-12.
+is signed. The test pins the model shape at 40-64-32-12, and the model, the
+frames and the golden in the tree are the ones this run used. The sweep reuses
+the bundle path, so another row overwrites the recorded bundles until they are
+rerun at 40-64-32-12.
 
 **How the rows were produced.** 40-64-32-12 is the tree default, so a draw of
 that row needs no edit:
@@ -226,7 +231,8 @@ run a scratch copy of the generator with `H1` and `H2` set (48 and 24, or 32
 and 16) and `HERE` pointed at the scratch path, and relax the shape check from
 `b != 64 || c != 32` to `b <= 0 || c <= 0`, because today's check pins the
 chosen width. Copy its three files over the model, the held-out frames and the
-training frames for the run, and put the tree and the check back afterwards.
+training frames for the run; the run's `--regenerate` rewrites the tree golden.
+Put the tree and the check back afterwards.
 The budget rows were measured on 40-32-16-12: rebuild that model the same way,
 and add `--impair` with the row's mask (0x47, 0x17, 0x51 or 0x01) to the two
 `--seed 0x2a` commands. The first-run rows above are that model too, on the
@@ -251,7 +257,7 @@ cmake --build build-mock/cmake-m1 --target test_wake_word_m1
 
 git checkout -- tests/libs/wake_word_m1_model.txt \
     tests/libs/wake_word_m1_fixture.txt tests/libs/wake_word_m1_train.txt \
-    tests/libs/test_wake_word_m1.cpp
+    tests/libs/wake_word_m1_golden.txt tests/libs/test_wake_word_m1.cpp
 cmake --build build-mock/cmake-m1 --target test_wake_word_m1
 ./build-mock/cmake-m1/tests/test_wake_word_m1 --regenerate 128x64
 ./build-mock/cmake-m1/tests/test_wake_word_m1 128x64
