@@ -30,7 +30,7 @@ the evidence bundle.
 
 | Model | Role | Engine | Notes |
 |---|---|---|---|
-| M1 | PTA proof | PTA | A small int8 MLP on flattened MFCC frames, with two hidden layers and 12 outputs. The model card fixes the width. The first measured width was 40-32-16-12; the width sweep chose 40-64-32-12. |
+| M1 | PTA proof | PTA | A small int8 MLP on flattened MFCC frames, with two hidden layers and 12 outputs. The model card fixes the width. M1 is 40-64-32-12; the first measured width was 40-32-16-12. |
 | M2 | Product accuracy | G100 TCU (fp16) | The DS-CNN topology of the MLPerf Tiny keyword-spotting reference, fp16 weights and activations, 12 classes. It is not an MLPerf Tiny submission and makes no int8 claim. The model card fixes the topology, licence and float reference. |
 
 M1 runs on the PTA with its weights resident on the tile; its operands come
@@ -115,7 +115,7 @@ them before the first run, not after.
 | G6 Honesty | No silent fallback; every new gap is in the gap register; no "CUDA support" claim. |
 | G7 Packaging | Clean checkout, one command, dataset checksum; runs on the developer board. |
 
-### M1 measured on the twin (2026-12-11)
+### M1 measured on the twin (2026-12-11, rerun 2026-12-12)
 
 M1 ran on the PTA chiplet's digital twin at 128x64 and 256x64. The fixture is
 synthetic: 12 classes of 4 x 10 band patterns, 480 frames to train and 240 held
@@ -126,20 +126,25 @@ setting that is scored on them.
 
 | Run | Float reference | int8 CPU | PTA | G1 |
 |---|---|---|---|---|
-| 128x64, v1 board allowances | 91.25% | 91.25% | 87.50% | **not met**, 3.75 points down |
-| 128x64, quantizers only | 91.25% | 91.25% | 90.42% | met, 0.83 points down |
-| 256x64, v1 board allowances | 91.25% | 91.25% | 87.50% | **not met**, 3.75 points down |
+| 40-32-16-12, 128x64, v1 board allowances (first run) | 91.25% | 91.25% | 87.50% | **not met**, 3.75 points down |
+| 40-32-16-12, 128x64, quantizers only | 91.25% | 91.25% | 90.42% | met, 0.83 points down |
+| 40-32-16-12, 256x64, v1 board allowances (first run) | 91.25% | 91.25% | 87.50% | **not met**, 3.75 points down |
+| 40-64-32-12, 128x64, v1 board allowances | 99.17% | 99.17% | 98.75% | met, 0.42 points down |
+| 40-64-32-12, 128x64, quantizers only | 99.17% | 99.17% | 99.17% | met, 0.00 points down |
+| 40-64-32-12, 256x64, v1 board allowances | 99.17% | 99.17% | 98.75% | met, 0.42 points down |
 
 The golden diff is clean: 0 of 2880 final sums differ from the model, and 0 of
-7680, 3840 and 2880 layer sums differ on the three layers. Each run issues three
-GEMMs, indices 0..2, and every one reports `analogGemm` with the tile present,
-`calibrationValid` 0, `loopModes` 0 and no ADC saturations. Drift is off, so the
-run has no calibration interval.
+15360, 7680 and 2880 layer sums differ on the three layers of the 40-64-32-12
+model; the first run's three layers were 7680, 3840 and 2880, also clean. Each
+run issues three GEMMs, indices 0..2, and every one reports `analogGemm` with
+the tile present, `calibrationValid` 0, `loopModes` 0 and no ADC saturations.
+Drift is off, so the run has no calibration interval.
 
-The finding is the red row: the v1 budget costs 3.75 points on a 40-input MLP,
-and G1 allows 1.0. The quantizer-only run isolates the path from that noise and
-lands inside the gate. The width and budget sweep below chose the wider model,
-not a wider gate. The board plan's version 1 allowances are unchanged.
+The first run's red row stands: the v1 budget cost 3.75 points on the
+40-32-16-12 model, and G1 allows 1.0. The width and budget sweep below chose
+40-64-32-12; at that width the v1 budget costs 0.42 points and the gate is met
+on both tiles, and the quantizer-only run has no gap. G1 stayed at 1.0 and the
+board plan's version 1 allowances are unchanged.
 
 Evidence is in build-mock/wake-word-m1, build-mock/wake-word-m1-quant and
 build-mock/wake-word-m1-256x64: E2_accuracy.txt, E5_pta.txt, analog_gemm.log,
@@ -167,8 +172,8 @@ float reference. G1 stays at 1.0 point.
 | v1 minus thermal and shot | 91.25% | 87.42% | 3.83 | 0 of 5 |
 | no analog noise at all | 91.25% | 90.42% | 0.83 | 5 of 5 |
 
-The budget rows do not close the gap. Dropping any one v1 row leaves 3.83
-points or more. The quantizer-only run passes with 0.83, but it turns every
+The budget rows do not close the gap on 40-32-16-12. Dropping any one v1 row
+there leaves 3.83 points or more. The quantizer-only run passes with 0.83, but it turns every
 analog impairment off, and no board row does that. The board plan's version 2
 halves the two noise rows, so it is bounded by the 1.0 point that removing both
 buys, and cannot close 4.83.
@@ -181,44 +186,51 @@ The widths cost this:
 | 40-48-24-12 | 3,360 | 1.69 | 20,160 | 3,360 |
 | 40-64-32-12 | 4,992 | 2.52 | 25,920 | 4,992 |
 
-**M1's chosen width is 40-64-32-12.** It is the only width that met G1 on all
-five draws, and it raises the mean PTA top-1 by 12.58 points over today's
-40-32-16-12. It costs 2.52 times the multiply-adds and fits the 128-row tile.
-40-48-24-12 costs 1.69 times and passes 3 of 5, so it does not hold the gate
-across draws. G1 stays at 1.0 point and the v1 budget stays as it is; nothing
-here moves a board row.
+**M1 is 40-64-32-12.** It is the generator's default and the test's shape check,
+and the fixtures, the goldens and the bundles above are rebuilt at it. It is the
+only width that met G1 on all five draws, and it raises the mean PTA top-1 by
+12.58 points over 40-32-16-12. It costs 2.52 times the multiply-adds and fits
+the 128-row tile. 40-48-24-12 costs 1.69 times and passes 3 of 5, so it does not
+hold the gate across draws. G1 stays at 1.0 point and the v1 budget stays as it
+is; nothing here moves a board row.
 
 The limits hold. The fixture is not speech. The 64x32 model fits it almost
 perfectly: 99.79% of training frames and 99.17% of held-out frames, where one
-held-out frame is 0.42 points, so the 0.17-point gap is inside one frame. The
-width must be re-measured on Speech Commands v2 before the M1 gate is signed.
-The test pins the model shape at 40-32-16-12, so the width change moves that
-check, the model card, the fixtures and the goldens together. The sweep reuses
-the bundle path, so the recorded bundle above is the v1 run; a wide row
-overwrites it until the 40-32-16-12 row is regenerated.
+held-out frame is 0.42 points, so the 0.42-point gap on the recorded run is one
+frame. The width must be re-measured on Speech Commands v2 before the M1 gate
+is signed. The test pins the model shape at 40-64-32-12, and the fixtures, the
+goldens and the bundles in the tree are the ones this run used. The sweep reuses
+the bundle path, so another row overwrites the recorded bundles until they are
+regenerated at 40-64-32-12.
 
-**How a wide row was produced.** The generator and the test carry the measured
-width as a constant, so the wide fixtures are not in the tree. For 40-48-24-12
-the generator ran with `H1 = 48` and `H2 = 24`; for 40-64-32-12, `H1 = 64` and
-`H2 = 32`. It ran from a scratch copy, so the committed files were untouched,
-and the three files it wrote were copied over the model, the held-out frames
-and the training frames for the run. The shape check was relaxed from
-`b != 32 || c != 16` to `b <= 0 || c <= 0` for those two rows, and restored
-before the commit. The budget rows used the committed model and needed none of
-this.
-
-One row, 40-64-32-12 at seed 0x2a, from a clean tree in a POSIX shell:
+**How the rows were produced.** 40-64-32-12 is the tree default, so a draw of
+that row needs no edit:
 
 ```sh
-d=/tmp/m1-64x32
+./build-mock/cmake-m1/tests/test_wake_word_m1 --seed 0x2a --regenerate 128x64
+./build-mock/cmake-m1/tests/test_wake_word_m1 --seed 0x2a 128x64
+```
+
+The 40-48-24-12 and 40-32-16-12 rows are not in the tree. Each ran from a
+scratch copy of the generator with `H1` and `H2` set (48 and 24, or 32 and 16)
+and `HERE` pointed at the scratch path; its three files were copied over the
+model, the held-out frames and the training frames for the run, and the shape
+check was relaxed from `b != 64 || c != 32` to `b <= 0 || c <= 0`. All of it
+was put back before the commit. The budget rows ran the committed model with
+`--impair`, one mask per row.
+
+For 40-48-24-12 at seed 0x2a:
+
+```sh
+d=/tmp/m1-48x24
 mkdir -p "$d"
-sed -e 's/^H1 = 32/H1 = 64/' -e 's/^H2 = 16/H2 = 32/' \
+sed -e 's/^H1 = 64/H1 = 48/' -e 's/^H2 = 32/H2 = 24/' \
     -e "s|^HERE = .*|HERE = \"$d\"|" \
     tests/libs/wake_word_m1_fixture.py > "$d/gen.py"
 python3 "$d/gen.py"
 cp "$d"/wake_word_m1_*.txt tests/libs/
 
-sed -i 's/b != 32 || c != 16/b <= 0 || c <= 0/' \
+sed -i 's/b != 64 || c != 32/b <= 0 || c <= 0/' \
     tests/libs/test_wake_word_m1.cpp
 cmake --build build-mock/cmake-m1 --target test_wake_word_m1
 ./build-mock/cmake-m1/tests/test_wake_word_m1 --seed 0x2a --regenerate 128x64
@@ -232,10 +244,9 @@ cmake --build build-mock/cmake-m1 --target test_wake_word_m1
 ./build-mock/cmake-m1/tests/test_wake_word_m1 128x64
 ```
 
-The last block rebuilds the strict check and writes the recorded v1 bundle
-again. For 40-48-24-12, use `H1 = 48` and `H2 = 24`; for the other draws,
-change `--seed` to 0x2b to 0x2e. The budget rows are the committed model with
-`--impair`, one mask per row.
+The last block rebuilds the strict check and writes the recorded 128x64 bundle
+again. For 40-32-16-12, use `H1 = 32` and `H2 = 16`; for the other draws,
+change `--seed` to 0x2b to 0x2e.
 
 ## 6. Evidence bundle
 

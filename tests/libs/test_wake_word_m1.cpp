@@ -110,7 +110,7 @@ bool read_model(const std::string& path, float* input_scale, std::vector<Layer>*
     if (tag == "shape") {
       int a = 0, b = 0, c = 0, d = 0;
       is >> a >> b >> c >> d;
-      if (a != 40 || b != 32 || c != 16 || d != 12) return false;
+      if (a != 40 || b != 64 || c != 32 || d != 12) return false;
       layers->resize(3);
     } else if (tag == "input_scale") {
       is >> *input_scale;
