@@ -27,6 +27,9 @@
 // int8 references is the quantisation's.
 //
 //   test_wake_word_m1 [128x64 | 256x64]      run and write the bundle
+//   test_wake_word_m1 --quant [tile]         run the quantisers with no analog noise
+//   test_wake_word_m1 --impair 0x?? [tile]   run with an explicit impairment mask
+//   test_wake_word_m1 --seed 0x?? [tile]     run with an explicit error-model seed
 //   test_wake_word_m1 --regenerate [tile]    write the golden from the model
 //
 // The bundle goes to build-mock/wake-word-m1, or -256x64 for the first tile.
@@ -64,9 +67,18 @@ namespace {
 // also runs: six-bit activation and weight codes, a seven-bit ADC, thermal 1/4
 // LSB, shot k 47/256, programming sigma 1 weight LSB, crosstalk 2%. Drift is
 // off so the run is a function of the operands and the index.
-uint32_t g_impair = PTA_QUANT | PTA_THERMAL | PTA_SHOT | PTA_PROG_ERR | PTA_XTALK;
-const uint32_t kSeed = 0x2A;
+const uint32_t kV1Impair = PTA_QUANT | PTA_THERMAL | PTA_SHOT | PTA_PROG_ERR | PTA_XTALK;
+uint32_t g_impair = kV1Impair;
+uint32_t g_seed = 0x2A;
 const uint32_t kSigmaTh = 64, kSigmaSh = 47, kSigmaPr = 256, kXt = 5;
+
+const char* impair_label() {
+  static char text[40];
+  if (g_impair == PTA_QUANT) return "quantizers only";
+  if (g_impair == kV1Impair) return "v1 board allowances";
+  std::snprintf(text, sizeof(text), "impairments 0x%02x", g_impair);
+  return text;
+}
 
 struct Layer {
   int m = 0, k = 0;
@@ -449,7 +461,8 @@ int main(int argc, char** argv) {
   return 77;
 #else
   pta_twin_build build;
-  bool regenerate = false, quant_only = false;
+  bool regenerate = false, quant_only = false, impair_given = false, seed_given = false;
+  uint32_t impair_mask = 0;
   const char* tile_args[3] = {argv[0], nullptr, nullptr};
   int tile_argc = 1;
   for (int i = 1; i < argc; ++i) {
@@ -457,7 +470,13 @@ int main(int argc, char** argv) {
       regenerate = true;
     else if (std::strcmp(argv[i], "--quant") == 0)
       quant_only = true;
-    else if (tile_argc < 3)
+    else if (std::strcmp(argv[i], "--impair") == 0 && i + 1 < argc) {
+      impair_mask = (uint32_t)std::strtoul(argv[++i], nullptr, 16);
+      impair_given = true;
+    } else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
+      g_seed = (uint32_t)std::strtoul(argv[++i], nullptr, 16);
+      seed_given = true;
+    } else if (tile_argc < 3)
       tile_args[tile_argc++] = argv[i];
     else
       tile_argc = 4;
@@ -466,6 +485,7 @@ int main(int argc, char** argv) {
     return 2;
   const pta_tile tile = {build.rows, build.cols, build.din_w, build.acc_w};
   if (quant_only) g_impair = PTA_QUANT;
+  else if (impair_given) g_impair = impair_mask;
 
   const std::string src = source_dir();
   std::string bundle_name = build.rows == 128 ? "build-mock/wake-word-m1"
@@ -502,7 +522,7 @@ int main(int argc, char** argv) {
   std::snprintf(note, sizeof(note),
                 "tile %dx%d, int8 %d-%d-%d-%d, impairments 0x%02x, seed 0x%x",
                 build.rows, build.cols, features, model.layers[0].m, model.layers[1].m,
-                classes, g_impair, kSeed);
+                classes, g_impair, g_seed);
 
   if (regenerate) {
     std::vector<int8_t> act = x;
@@ -516,7 +536,7 @@ int main(int argc, char** argv) {
       cfg.w_bits = 6;
       cfg.adc_bits = 7;
       cfg.adc_shift = shifts[li];
-      cfg.seed = pta_chiplet_gemm_seed(kSeed, (uint32_t)li);
+      cfg.seed = pta_chiplet_gemm_seed(g_seed, (uint32_t)li);
       cfg.sigma_th = kSigmaTh;
       cfg.k_shot = kSigmaSh;
       cfg.sigma_pr = kSigmaPr;
@@ -569,7 +589,7 @@ int main(int argc, char** argv) {
   pta_twin_write32(twin, PTA_TWIN_XTALK, kXt);
   pta_twin_write32(twin, PTA_TWIN_DRIFT, 0);
   pta_twin_write32(twin, PTA_TWIN_DRIFT_MAX, 0);
-  pta_twin_write32(twin, PTA_TWIN_SEED, kSeed);
+  pta_twin_write32(twin, PTA_TWIN_SEED, g_seed);
   pta_twin_write32(twin, PTA_TWIN_CTRL, PTA_TWIN_CTRL_MODEL_RST);
 
   std::string analog_log;
@@ -598,7 +618,7 @@ int main(int argc, char** argv) {
 
     check(p.tileIsPresent == 1 && p.gemmIsAnalogEmulated == 1,
           "the GEMM reports the analog tile");
-    check(p.gemmIndex == (int64_t)li && p.seed == (int64_t)kSeed &&
+    check(p.gemmIndex == (int64_t)li && p.seed == (int64_t)g_seed &&
               p.impairments == (int64_t)g_impair && p.adcShift == (int)shifts[li],
           "the property is the configuration this run programmed");
     check(p.calibrationValid == 0 && p.loopModes == 0,
@@ -686,7 +706,7 @@ int main(int argc, char** argv) {
     std::ofstream out(path);
     out << "wake-word M1 accuracy; SYNTHETIC FIXTURE, NOT SPEECH, NOT SPEECH COMMANDS\n";
     out << "device: PTA chiplet digital twin, " << build.rows << "x" << build.cols << ", "
-        << (g_impair == PTA_QUANT ? "quantizers only" : "v1 board allowances")
+                      << impair_label()
         << ", model not hardware\n";
     out << "fixture: 12 classes, " << n << " held out, 40 features (4 x 10 bands)\n";
     out << "float reference (dequantised weights, float32): " << fa << "%\n";
@@ -720,7 +740,7 @@ int main(int argc, char** argv) {
         << build.acc_w << "-bit accumulator\n";
     out << "configuration: impair 0x" << std::hex << g_impair << std::dec << ", codes 6/6, "
         << "ADC 7 bits, shifts " << shifts[0] << "/" << shifts[1] << "/" << shifts[2]
-        << " fitted on " << tn << " training frames, seed 0x" << std::hex << kSeed
+        << " fitted on " << tn << " training frames, seed 0x" << std::hex << g_seed
         << std::dec << "\n";
     out << "calibration: calibrationValid 0 at all three GEMMs; no trims in force\n";
     out << "drift: PTA_DRIFT 0, so no drift over this run and no calibration interval\n";
@@ -737,6 +757,16 @@ int main(int argc, char** argv) {
     out << "command: test_wake_word_m1";
     if (regenerate) out << " --regenerate";
     if (quant_only) out << " --quant";
+    if (impair_given) {
+      char mask[16];
+      std::snprintf(mask, sizeof(mask), "0x%02x", g_impair);
+      out << " --impair " << mask;
+    }
+    if (seed_given) {
+      char seed[16];
+      std::snprintf(seed, sizeof(seed), "0x%02x", g_seed);
+      out << " --seed " << seed;
+    }
     out << " " << build.rows << "x" << build.cols << "\n";
     out << "tile: " << build.rows << "x" << build.cols << "\n";
     out << "device: PTA chiplet digital twin (GRX_BACKEND_MODEL)\n";
