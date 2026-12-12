@@ -1,0 +1,43 @@
+wake-word M2 accuracy; SYNTHETIC FIXTURE, NOT SPEECH, NOT SPEECH COMMANDS
+device: GRX-G100 (simx) (GRX-G100 TCU, VORTEX_DRIVER=simx)
+simx model: 1 core(s), maxThreadsPerBlock 64, warpSize 4
+split: 120 of 120 held-out frames
+train: 480 frames; dense head fitted on their global-average features
+train hash: e7bd7727138513e260eb21a6fd40ae89b54f7a2f507018bf8f187edadbcaf104
+float reference (fp32): 99.1667%
+fp16 CPU reference (fp16 boundaries, fp32 accumulate): 99.1667%
+G100 TCU (fp16 GemmEx + SIMT depthwise): 99.1667% (119/120)
+G1 (TCU within 1.0 point of float): MET
+TCU vs float decisions: 100% agree
+TCU vs fp16 decisions: 100% agree
+fp16 reference vs fp32: max |diff| 0.00530033 = 5.42754 fp16 quanta at 1.34448 (model conversion; not a 4-quanta gate)
+fp16 weights, fp32 boundaries: max |diff| 0.00284068 = 2.90886 fp16 quanta
+TCU vs fp16 reference: max |diff| 0.00165236 = 1.69202 fp16 quanta; 4-quanta bound MET
+per class (TCU):
+class 0: 10/10
+class 1: 10/10
+class 2: 10/10
+class 3: 10/10
+class 4: 10/10
+class 5: 10/10
+class 6: 10/10
+class 7: 10/10
+class 8: 9/10
+class 9: 10/10
+class 10: 10/10
+class 11: 10/10
+confusion (true -> predicted):
+true 0: 10 0 0 0 0 0 0 0 0 0 0 0
+true 1: 0 10 0 0 0 0 0 0 0 0 0 0
+true 2: 0 0 10 0 0 0 0 0 0 0 0 0
+true 3: 0 0 0 10 0 0 0 0 0 0 0 0
+true 4: 0 0 0 0 10 0 0 0 0 0 0 0
+true 5: 0 0 0 0 0 10 0 0 0 0 0 0
+true 6: 0 0 0 0 0 0 10 0 0 0 0 0
+true 7: 0 0 0 0 0 0 0 10 0 0 0 0
+true 8: 0 0 0 0 0 0 0 0 9 1 0 0
+true 9: 0 0 0 0 0 0 0 0 0 10 0 0
+true 10: 0 0 0 0 0 0 0 0 0 0 10 0
+true 11: 0 0 0 0 0 0 0 0 0 0 0 10
+false accepts per hour: NOT MEASURED, the synthetic fixture has no negative set
+The accuracy gate is TCU within 1.0 point of the float head; it is not a speech result.

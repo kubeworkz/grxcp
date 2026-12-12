@@ -1,0 +1,7 @@
+wake-word M2 latency; SIMX HOST WALL-CLOCK, NOT THE DEVELOPER BOARD
+device: GRX-G100 (simx), VORTEX_DRIVER=simx
+simx model: 1 core(s), maxThreadsPerBlock 64, warpSize 4
+batch: 1; warmup 3; measured 20
+p50 21980.6 ms; p95 30536.4 ms; p99 34262 ms; mean 22948.4 ms
+G2 (p95 <= the hop period on the developer board): NOT MEASURED; simx has no board clock and the hop is not fixed in a model card yet
+device cycles and a grx-prof trace: NOT CAPTURED on simx

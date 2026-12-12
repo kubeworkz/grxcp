@@ -1,0 +1,11 @@
+command: test_wake_word_m2 build-real/wake_word_m2_kernels.vxbin
+device: GRX-G100 (simx)
+simx model: 1 core(s), maxThreadsPerBlock 64, warpSize 4
+driver: simx
+sysroot: /home/kubew/g100-build-ff579080/build/install
+module: build-real/wake_word_m2_kernels.vxbin
+fixture: tests/libs/wake_word_m2_fixture.txt, 120 held out; 120 measured
+train: tests/libs/wake_word_m2_train_manifest.txt, 480 frames (generated from seed 11; not stored)
+latency runs: 20
+model: tests/libs/wake_word_m2_model.txt
+bundle: /mnt/c/Users/kubew/grxcp/tests/libs/../../build-real/wake-word-m2

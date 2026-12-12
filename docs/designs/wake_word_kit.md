@@ -321,8 +321,11 @@ p95 30.54 s, p99 34.26 s. The host was not idle: the desktop and agent
 processes used about one core of twelve in a sample. An earlier run gave p50
 21.75 s, p95 33.00 s, p99 36.84 s; the rerun's p50 was 0.23 s higher, while
 p95 and p99 fell. That is a simulator wall-clock, not G2 and not a device
-result. The generated bundle is under `build-real/wake-word-m2`, with
-`E2_accuracy.txt`, `E3_latency.txt` and `manifest.txt`.
+result. The generated bundle is written to `build-real/wake-word-m2`, and the same
+text files are committed under `docs/evidence/wake_word_m2`:
+`E2_accuracy.txt`, `E3_latency.txt` and `manifest.txt`. E3 predates the 20 ms
+hop in the model card; its G2 line records that the hop was not fixed at that
+run.
 
 **Not measured: the developer board's accuracy, latency and cycles.** The board
 gate is open. The tier-2 gate runs only with `GRXCP_RUN_M2=1` because the full
