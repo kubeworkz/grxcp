@@ -192,10 +192,50 @@ The limits hold. The fixture is not speech. The 64x32 model fits it almost
 perfectly: 99.79% of training frames and 99.17% of held-out frames, where one
 held-out frame is 0.42 points, so the 0.17-point gap is inside one frame. The
 width must be re-measured on Speech Commands v2 before the M1 gate is signed.
-The test pins the model shape at 40-32-16-12 today, so the width change moves
-that check, the model card, the fixtures and the goldens together. The sweep
-reuses the bundle path, so the recorded bundle above is the v1 run; a wide row
-needs the shape check widened and the fixtures regenerated.
+The test pins the model shape at 40-32-16-12, so the width change moves that
+check, the model card, the fixtures and the goldens together. The sweep reuses
+the bundle path, so the recorded bundle above is the v1 run; a wide row
+overwrites it until the 40-32-16-12 row is regenerated.
+
+**How a wide row was produced.** The generator and the test carry the measured
+width as a constant, so the wide fixtures are not in the tree. For 40-48-24-12
+the generator ran with `H1 = 48` and `H2 = 24`; for 40-64-32-12, `H1 = 64` and
+`H2 = 32`. It ran from a scratch copy, so the committed files were untouched,
+and the three files it wrote were copied over the model, the held-out frames
+and the training frames for the run. The shape check was relaxed from
+`b != 32 || c != 16` to `b <= 0 || c <= 0` for those two rows, and restored
+before the commit. The budget rows used the committed model and needed none of
+this.
+
+One row, 40-64-32-12 at seed 0x2a, from a clean tree in a POSIX shell:
+
+```sh
+d=/tmp/m1-64x32
+mkdir -p "$d"
+sed -e 's/^H1 = 32/H1 = 64/' -e 's/^H2 = 16/H2 = 32/' \
+    -e "s|^HERE = .*|HERE = \"$d\"|" \
+    tests/libs/wake_word_m1_fixture.py > "$d/gen.py"
+python3 "$d/gen.py"
+cp "$d"/wake_word_m1_*.txt tests/libs/
+
+sed -i 's/b != 32 || c != 16/b <= 0 || c <= 0/' \
+    tests/libs/test_wake_word_m1.cpp
+cmake --build build-mock/cmake-m1 --target test_wake_word_m1
+./build-mock/cmake-m1/tests/test_wake_word_m1 --seed 0x2a --regenerate 128x64
+./build-mock/cmake-m1/tests/test_wake_word_m1 --seed 0x2a 128x64
+
+git checkout -- tests/libs/wake_word_m1_model.txt \
+    tests/libs/wake_word_m1_fixture.txt tests/libs/wake_word_m1_train.txt \
+    tests/libs/test_wake_word_m1.cpp
+cmake --build build-mock/cmake-m1 --target test_wake_word_m1
+./build-mock/cmake-m1/tests/test_wake_word_m1 --regenerate 128x64
+./build-mock/cmake-m1/tests/test_wake_word_m1 128x64
+```
+
+The last block rebuilds the strict check and writes the recorded v1 bundle
+again. For 40-48-24-12, use `H1 = 48` and `H2 = 24`; for the other draws,
+change `--seed` to 0x2b to 0x2e. The budget rows are the committed model with
+`--impair`, one mask per row.
 
 ## 6. Evidence bundle
 
