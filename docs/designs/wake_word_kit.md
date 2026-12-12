@@ -51,7 +51,7 @@ those conversion helpers and gates them. No NPU, PTA or host fallback.
 | TCU int8 | Software built; the current sysroot has `VX_CFG_TCU_INT8_ENABLE` off | Needs a sysroot rebuild, then int8 calibration and requantization. Later variant. |
 | TCU fp16 | On in every build this project makes (cuda_mapping.md 7.19); the fp16 GEMM gate passes on rtlsim | **M2 now.** No sysroot work and no int8 calibration. |
 | NPU (c930) | Design-stage; int8 GEMM only; no kernel launch | Cannot carry conv or depthwise alone, and it is a different device. Reject. |
-| M1 only | PTA twin and golden file exist | One model, no TCU proof, and the kit contract requires two or three. M1 stays the first milestone. |
+| M1 only | PTA twin and a golden from the error model | One model, no TCU proof, and the kit contract requires two or three. M1 stays the first milestone. |
 
 The fp16 type is in the configuration this project builds
 (cuda_mapping.md 7.19), so M2 can produce a measured result on the current
@@ -127,7 +127,7 @@ setting that is scored on them.
 | Run | Float reference | int8 CPU | PTA | G1 |
 |---|---|---|---|---|
 | 40-32-16-12, 128x64, v1 board allowances (first run) | 91.25% | 91.25% | 87.50% | **not met**, 3.75 points down |
-| 40-32-16-12, 128x64, quantizers only | 91.25% | 91.25% | 90.42% | met, 0.83 points down |
+| 40-32-16-12, 128x64, quantizers only (first run) | 91.25% | 91.25% | 90.42% | met, 0.83 points down |
 | 40-32-16-12, 256x64, v1 board allowances (first run) | 91.25% | 91.25% | 87.50% | **not met**, 3.75 points down |
 | 40-64-32-12, 128x64, v1 board allowances | 99.17% | 99.17% | 98.75% | met, 0.42 points down |
 | 40-64-32-12, 128x64, quantizers only | 99.17% | 99.17% | 99.17% | met, 0.00 points down |
@@ -146,11 +146,19 @@ The first run's red row stands: the v1 budget cost 3.75 points on the
 on both tiles, and the quantizer-only run has no gap. G1 stayed at 1.0 and the
 board plan's version 1 allowances are unchanged.
 
+The 40-32-16-12 rows are the 2026-12-11 record, and their bundles are gone:
+the width change reran build-mock/wake-word-m1, build-mock/wake-word-m1-quant
+and build-mock/wake-word-m1-256x64 on 40-64-32-12, and no copy of the old
+goldens or E2 pages is in the tree. The recipe in the sweep section with
+`H1 = 32` and `H2 = 16`, at seed 0x2A and the tile and mask each row names,
+reproduces them.
+
 Evidence is in build-mock/wake-word-m1, build-mock/wake-word-m1-quant and
 build-mock/wake-word-m1-256x64: E2_accuracy.txt, E5_pta.txt, analog_gemm.log,
-golden_diff.txt, the golden and device files, and manifest.txt. Each manifest
-names `tests/libs/wake_word_m1_train.txt` with its frame count, as the input
-that fixes the ADC shifts. The runs are from `tests/libs/test_wake_word_m1.cpp`;
+golden_diff.txt, the golden and device files, and manifest.txt. The goldens are
+bundle files: `--regenerate` writes them, and a clean checkout has none until
+it runs. Each manifest names `tests/libs/wake_word_m1_train.txt` with its frame
+count, as the input that fixes the ADC shifts. The runs are from `tests/libs/test_wake_word_m1.cpp`;
 the training frames, the held-out frames and the model come from
 `tests/libs/wake_word_m1_fixture.py`.
 
@@ -167,10 +175,10 @@ float reference. G1 stays at 1.0 point.
 | v1 budget, 40-32-16-12 | 91.25% | 86.42% | 4.83 | 0 of 5 |
 | v1 budget, 40-48-24-12 | 94.17% | 93.67% | 0.50 | 3 of 5 |
 | v1 budget, 40-64-32-12 | 99.17% | 99.00% | 0.17 | 5 of 5 |
-| v1 minus the programming error | 91.25% | 86.33% | 4.92 | 0 of 5 |
-| v1 minus crosstalk | 91.25% | 87.17% | 4.08 | 0 of 5 |
-| v1 minus thermal and shot | 91.25% | 87.42% | 3.83 | 0 of 5 |
-| no analog noise at all | 91.25% | 90.42% | 0.83 | 5 of 5 |
+| 40-32-16-12, v1 minus the programming error | 91.25% | 86.33% | 4.92 | 0 of 5 |
+| 40-32-16-12, v1 minus crosstalk | 91.25% | 87.17% | 4.08 | 0 of 5 |
+| 40-32-16-12, v1 minus thermal and shot | 91.25% | 87.42% | 3.83 | 0 of 5 |
+| 40-32-16-12, no analog noise | 91.25% | 90.42% | 0.83 | 5 of 5 |
 
 The budget rows do not close the gap on 40-32-16-12. Dropping any one v1 row
 there leaves 3.83 points or more. The quantizer-only run passes with 0.83, but it turns every
@@ -186,10 +194,11 @@ The widths cost this:
 | 40-48-24-12 | 3,360 | 1.69 | 20,160 | 3,360 |
 | 40-64-32-12 | 4,992 | 2.52 | 25,920 | 4,992 |
 
-**M1 is 40-64-32-12.** It is the generator's default and the test's shape check,
-and the fixtures, the goldens and the bundles above are rebuilt at it. It is the
-only width that met G1 on all five draws, and it raises the mean PTA top-1 by
-12.58 points over 40-32-16-12. It costs 2.52 times the multiply-adds and fits
+**M1 is 40-64-32-12.** It is the generator's default and the test's shape check.
+The model and the frames in the tree are the ones this run used, and the
+bundles above were rerun at it; their goldens were regenerated from the error
+model. It is the only width that met G1 on all five draws, and it raises the
+mean PTA top-1 by 12.58 points over 40-32-16-12. It costs 2.52 times the multiply-adds and fits
 the 128-row tile. 40-48-24-12 costs 1.69 times and passes 3 of 5, so it does not
 hold the gate across draws. G1 stays at 1.0 point and the v1 budget stays as it
 is; nothing here moves a board row.
@@ -198,9 +207,10 @@ The limits hold. The fixture is not speech. The 64x32 model fits it almost
 perfectly: 99.79% of training frames and 99.17% of held-out frames, where one
 held-out frame is 0.42 points, so the 0.42-point gap on the recorded run is one
 frame. The width must be re-measured on Speech Commands v2 before the M1 gate
-is signed. The test pins the model shape at 40-64-32-12, and the fixtures, the
-goldens and the bundles in the tree are the ones this run used. The sweep reuses
-the bundle path, so another row overwrites the recorded bundles until they are
+is signed. The test pins the model shape at 40-64-32-12, and the model and
+frames in the tree are the ones this run used. The goldens are not in the tree:
+they are bundle files, and `--regenerate` writes them. The sweep reuses the
+bundle path, so another row overwrites the recorded bundles until they are
 regenerated at 40-64-32-12.
 
 **How the rows were produced.** 40-64-32-12 is the tree default, so a draw of
@@ -211,13 +221,16 @@ that row needs no edit:
 ./build-mock/cmake-m1/tests/test_wake_word_m1 --seed 0x2a 128x64
 ```
 
-The 40-48-24-12 and 40-32-16-12 rows are not in the tree. Each ran from a
-scratch copy of the generator with `H1` and `H2` set (48 and 24, or 32 and 16)
-and `HERE` pointed at the scratch path; its three files were copied over the
-model, the held-out frames and the training frames for the run, and the shape
-check was relaxed from `b != 64 || c != 32` to `b <= 0 || c <= 0`. All of it
-was put back before the commit. The budget rows ran the committed model with
-`--impair`, one mask per row.
+The 40-48-24-12 and 40-32-16-12 rows are not in the tree. To rebuild either,
+run a scratch copy of the generator with `H1` and `H2` set (48 and 24, or 32
+and 16) and `HERE` pointed at the scratch path, and relax the shape check from
+`b != 64 || c != 32` to `b <= 0 || c <= 0`, because today's check pins the
+chosen width. Copy its three files over the model, the held-out frames and the
+training frames for the run, and put the tree and the check back afterwards.
+The budget rows were measured on 40-32-16-12: rebuild that model the same way,
+and add `--impair` with the row's mask (0x47, 0x17, 0x51 or 0x01) to the two
+`--seed 0x2a` commands. The first-run rows above are that model too, on the
+tile and mask each row names.
 
 For 40-48-24-12 at seed 0x2a:
 
