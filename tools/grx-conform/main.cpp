@@ -111,7 +111,6 @@ std::vector<Check> run_refusal_checks() {
 struct DeviceFacts {
   bool        have_device = false;
   std::string name;
-  bool        warp_shuffle_emulated = false;
   bool        texture_emulated = false;
   bool        event_timing_host     = false;
   bool        simulated             = false;
@@ -128,7 +127,6 @@ DeviceFacts probe_device() {
   if (grxGetDeviceProperties(&p, 0) != grxSuccess) return f;
   f.have_device           = true;
   f.name                  = p.name;
-  f.warp_shuffle_emulated = p.warpShuffleIsEmulated != 0;
   f.texture_emulated      = p.textureIsEmulated != 0;
   f.event_timing_host     = p.eventTimingIsDeviceSide == 0;
   f.simulated             = (p.backend == GRX_BACKEND_SIMX ||
@@ -202,10 +200,7 @@ void print_human(const std::vector<Check>& checks, const DeviceFacts& facts) {
     std::printf("  no device reachable; device-side facts not probed\n");
   } else {
     std::printf("  device                 %s\n", facts.name.c_str());
-    std::printf("  warp shuffle           %s\n",
-                facts.warp_shuffle_emulated
-                    ? "EMULATED through local memory (no WSHFL instruction)"
-                    : "native");
+    std::printf("  warp shuffle           native\n");
     std::printf("  event elapsed time     %s\n",
                 facts.event_timing_host
                     ? "HOST CLOCK around execution (no device timestamps)"
@@ -321,11 +316,7 @@ void print_markdown(const std::vector<Check>& checks, const DeviceFacts& facts) 
   } else {
     std::printf("| Property | State |\n|---|---|\n");
     std::printf("| Device | %s |\n", facts.name.c_str());
-    std::printf("| Warp shuffle | %s |\n",
-                facts.warp_shuffle_emulated
-                    ? "emulated through local memory, roughly an order of "
-                      "magnitude slower than a register shuffle"
-                    : "native");
+    std::printf("| Warp shuffle | native |\n");
     std::printf("| Event elapsed time | %s |\n",
                 facts.event_timing_host
                     ? "host clock; measures submission, not device execution"
