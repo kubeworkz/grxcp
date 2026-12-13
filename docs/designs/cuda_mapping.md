@@ -2445,8 +2445,8 @@ can use.
 - **Blocks:** every `cudaStream*` call on the NPU and PTA, and the table's
   PARTIAL status.
 - **Fix:** route `make_queue` through the NPU backend, or clear
-  `GRX_CAP_STREAMS` until it does. The PTA needs a queue transport before it
-  can have streams.
+  `GRX_CAP_STREAMS` until it does. The PTA needs a stream queue, not only its
+  GEMM command ring, before it can have streams.
 - **Owner:** GRXCP backend layer; the c930 NPU and PTA teams supply the
   mechanism.
 
