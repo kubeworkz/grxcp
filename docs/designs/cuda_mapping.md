@@ -57,13 +57,13 @@ Status legend:
 | global memory | HBM/device DRAM via L2 | HW |
 | local memory (spill) | per-thread spill region | HW |
 | `__constant__` | **no exposed broadcast constant path** | NEW/ISA — §7.2 |
-| texture / surface | TEX units + TCACHE (graphics path; not exposed to compute) | HW, NEW to expose |
+| texture / surface | TEX units + TCACHE in hardware; `grx::tex<>` samples in software from global memory | HW; compute path emulated, `textureIsEmulated` = 1 — §7.8 |
 | L1 / shared carve-out (`cudaFuncSetAttribute`) | unified L1/shared carve-out DCR | HW planned (`gpu_chip_design.md` §5.4, Phase 2 of that roadmap) |
 | unified virtual addressing | single global VA space, SATP programmed at init | HW (VM builds) |
 | managed / unified memory | SVM under the device MMU | HW where `VX_CAPS_VM_SUPPORT`; **not on FPGA paths** (CP §10 item 2) |
 | pinned host memory | `VX_MEM_HOST` allocations reachable by the CP host master | SW |
 | `cudaMemcpy` H2D/D2H/D2D | `CMD_MEM_WRITE` / `CMD_MEM_READ` / `CMD_MEM_COPY` via CP DMA | HW+SW |
-| `cudaMemcpy2D/3D` | `vx_enqueue_{read,write,copy}_rect` | SW |
+| `cudaMemcpy2D` / `cudaMemcpy3D` | 2D decomposed into row transfers; no 3D path | SW; 3D absent — 2D per slice |
 | `cudaMemset` | `vx_enqueue_fill_buffer` | SW |
 | `atomicAdd` and friends | AMO unit at the LLC, **only where `VX_CFG_EXT_A_ENABLED`** | HW/ISA — §7.16 |
 | `cuda::atomic` scopes (block/device/system) | LMEM / L2-AMO / host-visible + `CMD_CACHE_FLUSH` | HW+SW where the A extension is built in — §7.16 |
@@ -86,7 +86,7 @@ Status legend:
 | `cudaMallocManaged` | `grxMallocManaged` | SVM; gated on `VX_CAPS_VM_SUPPORT` |
 | `cudaMemcpy*` | `grxMemcpy*` | `vx_enqueue_read/write/copy(+_rect)` |
 | `cudaMemset*` | `grxMemset*` | `vx_enqueue_fill_buffer` |
-| `cudaHostRegister` | `grxHostRegister` | `vx_buffer_reserve` |
+| `cudaHostRegister` | `grxHostRegister` | returns `NotSupported`; no driver path pins arbitrary host pages — use `grxMallocHost` |
 | `cudaPointerGetAttributes` | `grxPointerGetAttributes` | allocator interval map |
 | `cudaStreamCreate*` | `grxStreamCreate*` | `vx_queue_create` |
 | `cudaStreamSynchronize` | `grxStreamSynchronize` | `vx_queue_finish` |
@@ -97,7 +97,7 @@ Status legend:
 | `cudaLaunchKernelEx` (cluster, priority) | `grxLaunchKernelEx` | `vx_launch_info_t.cluster_dim`, queue priority |
 | `cudaLaunchCooperativeKernel` | `grxLaunchCooperativeKernel` | global barrier legality check + launch |
 | `cudaModuleLoad` / `cuModuleGetFunction` | `grxModuleLoad` / `grxModuleGetFunction` | `vx_module_load_file` / `vx_module_get_kernel` |
-| `cudaFuncGetAttributes` | `grxFuncGetAttributes` | `vx_kernel_get_max_block_size`, `vx_kernel_address`; `numRegs` unknown until Phase 4 |
+| `cudaFuncGetAttributes` | `grxFuncGetAttributes` | `vx_kernel_get_max_block_size`, `vx_kernel_address`; `numRegs` measured by `grxcc`, -1 when unmeasured — §7.21 |
 | `cudaOccupancyMaxActiveBlocksPerMultiprocessor` | `grxOccupancy…` | computed from the documented slot formula |
 | `cudaGetLastError` / `cudaPeekAtLastError` | `grxGetLastError` / `grxPeekAtLastError` | thread-local sticky error |
 | `cudaDeviceEnablePeerAccess` | `grxDeviceEnablePeerAccess` | returns `NotSupported` in v1 |
@@ -128,11 +128,11 @@ Status legend:
 | `__popc`, `__clz`, `__brev`, `__ffs` | same | RISC-V Zb* bit-manipulation |
 | `__fmaf_rn`, fast-math intrinsics | same | FPU |
 | `nvcuda::wmma::fragment` etc. | `grx::wmma::fragment` | `vortex::tensor::wmma_context<NT, …>` |
-| `wmma::fragment<…, __half>` / int8 | `grx::wmma::fragment<…, half>` / `int8_t` with an `int32_t` accumulator | int8 is a build-time option (`VX_CFG_TCU_INT8_ENABLE`) and its tile is DEEPER in k — 8x4x16 where fp16 is 8x4x8 — see §7.19 |
-| warp-group MMA (`wgmma`) | `grx::wmma::wgmma_*` | `vortex::tensor::wgmma_context` |
-| 2:4 structured sparsity | `grx::wmma::sparse_*` | TCU sparsity path (`VX_CFG_TCU_SPARSE_ENABLE`) |
-| MX / block-scaled formats (mxfp8/mxfp4) | `grx::wmma` MX fragment types | TCU MX path — **ahead of CUDA's public surface here** |
-| `cuda::pipeline`, `memcpy_async` | `grx::pipeline`, `grx::memcpy_async` | `vx_dxa_issue_*_wg` + `vx_barrier_expect_tx` |
+| `wmma::fragment<…, __half>` / int8 | `grx::wmma::fragment<…, half>`; int8 not here yet | dense fp16 and fp32 only; int8 needs a wrapper and a build with `VX_CFG_TCU_INT8_ENABLE` — §7.19 |
+| warp-group MMA (`wgmma`) | — | not exposed; `wgmma_context` exists, the wrapper is not here and `VX_CFG_TCU_WGMMA_ENABLE` is off — §7.19 |
+| 2:4 structured sparsity | — | not exposed; needs `VX_CFG_TCU_SPARSE_ENABLE` and a metadata fragment — §7.19 |
+| MX / block-scaled formats (mxfp8/mxfp4) | — | not exposed; formats exist in the configuration, no wrapper — §7.19 |
+| `cuda::pipeline`, `memcpy_async` | `grx::memcpy_async` for 1D/2D tensor-map tiles; `pipeline<Stages>` not here yet | `vx_dxa_issue_*_wg` + `vx_barrier_expect_tx` |
 | `cooperative_groups::thread_block` | `grx::cg::thread_block` | `__syncthreads()`, CTA CSRs |
 | `cooperative_groups::thread_block_tile<N>` | `grx::cg::thread_block_tile<N>` | segmented `SHFL`/`VOTE`; N must be ≤ the warp width — §7.9's problem, same answer |
 | tile `reduce` / `inclusive_scan` / `exclusive_scan` | same | butterfly and Hillis-Steele over the shuffle |
@@ -377,13 +377,13 @@ FPGA (§10 item 1). Until the tail-`wstrb` fix lands, GRXCP's allocator
 a line** on FPGA backends. This costs a little memory and removes a
 silent-corruption class.
 
-### 7.7 Register-pressure occupancy — **NEW (compiler)**
+### 7.7 Register-pressure occupancy — **SEMANTIC: registers do not gate admission**
 
-Occupancy today is bounded by warps, slots, and shared memory — not
-registers, because `VX_cta_dispatch` does not gate admission on register
-count. `grxFuncGetAttributes.numRegs` returns -1 until `grxcc` emits
-per-kernel register metadata into the `.vxbin` footer. CUDA code that tunes
-against `numRegs` will need to handle the unknown value.
+Occupancy is bounded by warps, slots, and shared memory — not registers,
+because `VX_cta_dispatch` does not gate admission on register count.
+`grxFuncGetAttributes.numRegs` now reports a measured count (§7.21), but it
+is a fact about the code, not an occupancy input. CUDA code that tunes
+against `numRegs` will not see the block count it expects.
 
 ### 7.8 Texture/surface from compute — **NEW, and now emulated**
 
@@ -836,8 +836,9 @@ peer-to-peer copies. Each is listed so a port that needs one gets a clear
 
 ### 7.16 Atomics: the toolchain says yes, the hardware says no — **HW / TOOLCHAIN, sharp edge**
 
-CUDA's `atomicAdd` family is unmapped, and the reason is worth stating
-carefully because the failure mode is so unpleasant.
+CUDA's `atomicAdd` family now has a mapping, but it is gated on the build
+flag and the failure mode is worth stating carefully because it is so
+unpleasant.
 
 The device compiles `-march=rv64imafd`. The **a** in there is the RISC-V atomic
 extension, so clang will lower a `std::atomic`, a `__atomic_fetch_add`, or an
@@ -859,10 +860,13 @@ Two consequences, both live:
   the device's own `misa` A bit via `VX_CAPS_ISA_FLAGS`. `grx-smi` prints it as
   `atomics`. Anything that wants an atomic must ask, and on this configuration
   the answer is no.
-- **A `grx_atomic.h` is not written yet, and when it is, it must `#error` when
-  `VX_CFG_EXT_A_ENABLED` is 0** rather than emit an AMO the device will die on.
-  A CAS loop over a hardware barrier is not a substitute worth shipping; a
-  configuration with the extension enabled is.
+- **`grx_atomic.h` is written and gated on `VX_CFG_EXT_A_ENABLED`.** When the
+  flag is 0, each atomic is declared with `__attribute__((unavailable))` and a
+  message naming the device, not an `#error` for the whole file: a file that
+  never calls one still compiles. When the flag is 1, the integer forms are
+  AMOs and float `atomicAdd` is a CAS loop, because RISC-V has no
+  floating-point AMO. The header closes the accidental path; raw `__atomic_*`
+  and `std::atomic` stay the caller's risk.
 
 The mismatch itself is fixable upstream — the kernel `-march` string should
 follow `VX_CFG_EXT_A_ENABLED` rather than always claiming **a** — and until it
