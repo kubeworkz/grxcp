@@ -1462,9 +1462,9 @@ no tolerance to hide in.
 | attention (4 launches) | 8 | 8 | 42267 → 36749 | 1.15× |
 | **whole block** | | | **345482 → 259043** | **1.33×** |
 
-Both columns are the shipping build, and every number in them is a sum of
-per-launch spans from `ci/perf/baselines/block_cycles.{naive,register-blocked}.json`,
-gated exactly. Two rows here have been wrong before and it is worth saying how,
+Both columns are the shipping build at the time, and every number in them is a
+sum of per-launch spans. The current baselines are
+`ci/perf/baselines/block_cycles.{naive,shipping}.json`, gated exactly. Two rows here have been wrong before and it is worth saying how,
 because the same defect produced both. The attention row once read `13834 →
 13861` and `1.00×`, and the output-projection row once read `13056 → 9987`.
 Neither was a cost. Attention is four launches and the output projection is

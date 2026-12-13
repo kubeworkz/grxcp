@@ -655,9 +655,11 @@ void write_json(const char* path, const grxDeviceProp_t& prop,
     for (size_t j = 0; j < stages[i].size(); ++j) {
       const StageCost& c = stages[i][j];
       std::fprintf(f,
-                   "       {\"name\": \"%s\", \"span\": %llu, \"warps\": %d, "
+                   "       {\"name\": \"%s\", \"span\": %llu, "
+                   "\"preamble\": %llu, \"launches\": %d, \"warps\": %d, "
                    "\"maxLive\": %d, \"valid\": %s}%s\n",
-                   c.name.c_str(), (unsigned long long)c.span, c.warps,
+                   c.name.c_str(), (unsigned long long)c.span,
+                   (unsigned long long)c.preamble, c.launches, c.warps,
                    c.maxLive, c.valid ? "true" : "false",
                    j + 1 == stages[i].size() ? "" : ",");
     }
@@ -804,13 +806,13 @@ int main(int argc, char** argv) {
            "and attention's SHARE grows, as a seqLen-squared stage must");
 
   if (out_path) {
-    // The label records what was ASKED FOR, not what grxBLAS did -- the
-    // register-blocked kernel is an optional symbol lookup and can fall back
-    // silently. Nothing here can tell the difference, so nothing here claims
-    // to: ci/check_perf.py runs both configurations and requires their numbers
-    // to DIFFER, which is what actually proves the selection took effect.
+    // The label records what was ASKED FOR, not what grxBLAS did -- the tuned
+    // kernels are optional symbol lookups and can fall back silently. Nothing
+    // here can tell the difference, so nothing here claims to:
+    // ci/check_perf.py runs both configurations and requires their numbers to
+    // DIFFER, which is what actually proves the selection took effect.
     const char* naive = std::getenv("GRXBLAS_SGEMM_NAIVE");
-    const char* label = (naive && naive[0] == '1') ? "naive" : "register-blocked";
+    const char* label = (naive && naive[0] == '1') ? "naive" : "shipping";
     write_json(out_path, prop, label, shapes, stages, 2);
   }
 

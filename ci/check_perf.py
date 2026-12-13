@@ -63,7 +63,7 @@ BASELINES = ROOT / "ci/perf/baselines"
 
 # results file written by run_real.sh  ->  baseline file under ci/perf/baselines
 EXPECTED = [
-    ("perf_block_rb.json", "block_cycles.register-blocked.json"),
+    ("perf_block_rb.json", "block_cycles.shipping.json"),
     ("perf_block_naive.json", "block_cycles.naive.json"),
     ("perf_gemm.json", "gemm_cycles.json"),
     ("perf_gemv.json", "gemv_cycles.json"),
@@ -86,6 +86,10 @@ def flatten(doc):
             for i, st in enumerate(sh["stages"]):
                 key = f"{tag}[{i}] {st['name']}"
                 out[key + " .span"] = st["span"]
+                if "preamble" in st:
+                    out[key + " .preamble"] = st["preamble"]
+                if "launches" in st:
+                    out[key + " .launches"] = st["launches"]
                 out[key + " .warps"] = st["warps"]
                 # The most warps live at once. Pinned because it is what proves
                 # a span came from ONE launch: MCYCLE is not comparable across
@@ -276,17 +280,11 @@ def controls(docs):
     rb, naive = docs.get("perf_block_rb.json"), docs.get("perf_block_naive.json")
     if rb and naive:
         # THE CONTROL THAT MAKES THE LABELS MEAN ANYTHING. The bench writes
-        # "register-blocked" because GRXBLAS_SGEMM_NAIVE was unset, not because
-        # it watched the kernel get chosen -- the blocked kernels are optional
+        # "shipping" because GRXBLAS_SGEMM_NAIVE was unset, not because it
+        # watched the kernel get chosen -- the tuned kernels are optional
         # symbol lookups and fall back silently. If the two configurations
         # produce the same cycles, the selection did nothing and BOTH baselines
         # are records of the same kernel under two names.
-        #
-        # The file name still says "register-blocked" while the rule now picks
-        # the 2D micro-tile. Kept: the baseline pair is "the rule's choice
-        # against the reference", and renaming it would break every stored
-        # metric key for a label. What it holds is checked by the metrics, not
-        # by the name.
         rmap = {s: t for s, t, _ in block_totals(rb)}
         nmap = {s: t for s, t, _ in block_totals(naive)}
         same = [s for s in rmap if s in nmap and rmap[s] == nmap[s]]
@@ -478,7 +476,7 @@ def _doc(total=1000, attn=100, name="attention (2 GEMMs+mask+softmax)",
          device=None, config=None):
     return {
         "bench": "block_cycles",
-        "config": config or {"sgemm": "register-blocked"},
+        "config": config or {"sgemm": "shipping"},
         "device": device or {"name": "X", "sms": 1, "warp": 4, "mhz": 400},
         "shapes": [
             {

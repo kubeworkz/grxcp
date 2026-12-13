@@ -888,7 +888,7 @@ Separately, `check_perf.py --self-test` runs in **tier 1**, where there is no
 device: it checks that a different machine or configuration is not compared *and
 fails the gate*, that one cycle of drift fails, that a renamed stage is a
 structural change, that a declared tolerance is honoured *and announced*, and
-that two configurations with identical cycles fail the naive/register-blocked
+that two configurations with identical cycles fail the naive/shipping
 control. Five ablations turn it red, each run against a copy: dropping the
 refusal, dropping the sentence that says the gate fails, accepting one cycle
 of drift, calling a renamed stage a regression, and ignoring a declared
