@@ -29,7 +29,7 @@
 // script builds --reference-only with and without contraction and compares them.
 //
 //   test_wake_word_m2 [--frames N] [--runs N] [--check-data] [--reference-only]
-//                     [module.vxbin]
+//                     [--dump-logits FILE] [module.vxbin]
 //
 // --reference-only computes the three host references and prints the fp16
 // conversion and weights-only distances without a device module. It exists so
@@ -40,6 +40,10 @@
 // It exists because the full split takes many minutes on simx; one CTA per
 // stage keeps the simulator's per-CTA charge down, and the work still scales
 // with the frame count. --runs changes the latency sample count (default 20).
+//
+// --dump-logits writes one line per frame: the frame index, the true label, the
+// TCU decision, and the 12 fp32 logits. Two backends can then be compared on the
+// same frames and module without a second accuracy report.
 //
 // The module is tests/libs/wake_word_m2_kernels.vxbin, built by
 // ci/build_kernel.sh --slot 1 (grxBLAS loads its own module at slot 0). The
@@ -754,6 +758,7 @@ int main(int argc, char** argv) {
   const std::string bundle = join(src, "build-real/wake-word-m2");
 
   const char* module = nullptr;
+  const char* dump_logits = nullptr;
   int frame_arg = 0, run_arg = 0;
   bool profile = false, check_data = false, reference_only = false;
   for (int i = 1; i < argc; ++i) {
@@ -767,6 +772,13 @@ int main(int argc, char** argv) {
       check_data = true;
     else if (std::strcmp(argv[i], "--reference-only") == 0)
       reference_only = true;
+    else if (std::strcmp(argv[i], "--dump-logits") == 0) {
+      if (i + 1 >= argc) {
+        std::printf("FAIL: --dump-logits needs a path\n");
+        return 1;
+      }
+      dump_logits = argv[++i];
+    }
     else if (!module)
       module = argv[i];
   }
@@ -983,6 +995,37 @@ int main(int argc, char** argv) {
     out << "G100 TCU: " << da << "% (" << correct << "/" << frames << ")\n";
     out << "G1: " << (full_split ? (da + 1.0f >= fa ? "MET" : "NOT MET")
                                   : "NOT MEASURED on this subset") << "\n";
+  }
+
+  // Written with E2, before the latency runs, so an interrupted run keeps it.
+  if (dump_logits) {
+    std::ofstream out(dump_logits);
+    if (!out) {
+      std::printf("FAIL: cannot write %s\n", dump_logits);
+      grxModuleUnload(dev.mod);
+      grxblasDestroy(dev.blas);
+      return 1;
+    }
+    out << "# wake-word M2 logits; SYNTHETIC FIXTURE, NOT SPEECH\n";
+    out << "# device: " << prop.name << "; driver: "
+        << (std::getenv("VORTEX_DRIVER") ? std::getenv("VORTEX_DRIVER") : "?")
+        << "\n";
+    out << "# split: " << frames << " of " << test.n << " held-out frames\n";
+    out << "# frame label pred c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11\n";
+    out.precision(9);
+    for (int j = 0; j < frames; ++j) {
+      out << j << " " << data.y[j] << " " << argmax_at(d_logits, j, kClasses);
+      for (int c = 0; c < kClasses; ++c)
+        out << " " << d_logits[(size_t)j * kClasses + c];
+      out << "\n";
+    }
+    if (!out) {
+      std::printf("FAIL: cannot write %s\n", dump_logits);
+      grxModuleUnload(dev.mod);
+      grxblasDestroy(dev.blas);
+      return 1;
+    }
+    std::printf("  note  logits: %s (%d frames)\n", dump_logits, frames);
   }
 
   // Latency, batch one, on the simulator. Warmup is not timed.
