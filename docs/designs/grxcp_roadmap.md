@@ -26,9 +26,6 @@ objectively passed or failed; a phase is not "done" because its code exists.
    │   P5 concurrency (needs GRX-G100 QMD launch)   P6 library breadth
    │        │                                        │
    └────────┴────────────────────────────────────────┴──► P7 NPU + native host
-
- Parallel track: ISA RFC — WSHFL warp shuffle (GRX-G100 repo)
-                 → unblocks the fast path in P2/P3, not their correctness
 ```
 
 Two phases depend on work in the **GRX-G100 repo**, not GRXCP:
@@ -39,7 +36,6 @@ Two phases depend on work in the **GRX-G100 repo**, not GRXCP:
 | Device-side event timing (P5) | CP profiling writeback | §10 item 9 |
 | Managed memory on FPGA (P6) | `CP_SATP` decode + HW page-table walker | §10 item 2 |
 | Safe unaligned `grxMemcpy` on FPGA (P1 mitigation removal) | tail `wstrb` in `VX_cp_dma` | §10 item 1 |
-| Fast warp shuffle (P2 fast path) | `WSHFL` ISA extension | this doc, ISA track |
 
 Start those conversations at P0, not when the phase begins.
 
@@ -169,9 +165,9 @@ Real concurrency is phase 5, and it is blocked upstream.
 usable by someone who is not on the team.
 
 - `include/grx/device/`: `grx_device.h` (thread/block indices,
-  `__syncthreads`, `printf`, `clock64`), `grx_warp.h` (ballot/any/all from
-  `vx_active_threads`, plus the **LMEM-staged shuffle fallback**),
-  `grx_cg.h` (cooperative groups over the thread mask and `vx_gbar`).
+  `__syncthreads`, `printf`, `clock64`), `grx_warp.h` (ballot/any/all and
+  shuffle over the ISA's `VOTE.*`/`SHFL.*`), `grx_cg.h` (cooperative groups
+  over the thread mask and `vx_gbar`).
 - `grx-prof` v1: kernel timeline from event timestamps, occupancy report,
   MPM stall breakdown, Perfetto export reusing `grxgpu/ci/perfetto.py`.
 - `grx-sanitize` v1 on SimX: out-of-bounds global/shared access, use of
@@ -179,7 +175,7 @@ usable by someone who is not on the team.
 - `grxify` v0: mechanical `cudaX → grxX` source rewriting.
 
 **Exit gate.** A warp-reduction kernel using `__shfl_down_sync` produces
-correct results through the fallback; `grx-sanitize` detects a deliberately
+correct results; `grx-sanitize` detects a deliberately
 planted out-of-bounds write and reports the source line; `grx-prof` produces
 a Perfetto trace a human can read.
 
@@ -270,8 +266,9 @@ no special build, and `grxgpu/ci/perfetto.py` remains the next zoom level down
 
 `grx::cg` covers `thread_block`, `thread_block_tile<N>` with the shuffle family
 and `reduce`/`inclusive_scan`/`exclusive_scan`, `coalesced_group` over the
-active mask, `cluster_group`, and `grid_group` including a real grid-wide
-barrier. `tests/kernels/cg/` checks every collective against a reference the
+active mask, `cluster_group`, and `grid_group` including a barrier that is
+cluster-wide, not grid-wide (cuda_mapping.md 7.17). `tests/kernels/cg/` checks
+every collective against a reference the
 host computes independently, and the grid barrier carries a control that has to
 fail: the same kernel without the barrier, with block 0 stalled before it
 publishes, must read a value that is not there yet. Without that control the
@@ -322,11 +319,11 @@ collision with the SPIR-V path's limits.
   sparse variants.
 - `grx::pipeline` / `grx::memcpy_async` over `vx_dxa_issue_*_wg` and
   `vx_barrier_expect_tx`.
-- grxBLAS v1: GEMM (fp32/fp16/~~bf16~~/int8), batched GEMM, GEMV, AXPY, with
+- grxBLAS v1: GEMM (fp32/fp16/bf16/int8), batched GEMM, GEMV, AXPY, with
   autotuned tile selection seeded from the existing `sgemm_tcu_wg_dxa_mcast`
-  reference kernels. **bf16 is struck**: the tensor unit has no bf16 mode in
-  any configuration, and int8 needs a sysroot built with
-  `VX_CFG_TCU_INT8_ENABLE` (cuda_mapping.md 7.19).
+  reference kernels. bf16 exists in the tensor unit and is implementable
+  today; int8 needs a sysroot built with `VX_CFG_TCU_INT8_ENABLE`
+  (cuda_mapping.md 7.19).
 
 **The structural problem, handled deliberately.** Kernels using TCU/DXA
 intrinsics **cannot** go through SPIR-V — the GRX-G100 docs call this out
@@ -422,8 +419,9 @@ Two things this turned up, both now fixed and registered in cuda_mapping.md:
 * **Static `__shared__` never worked** (section 7.10). It was defined as a
   `.shared` section attribute, and the device link script has no such section,
   so arrays landed in global memory. Every kernel so far had done without it, so
-  nothing had failed. It is a compile error now, pointing at
-  `grx::shared_memory<T>()` — dynamic shared memory, which does work.
+  nothing had failed. Hand-built kernels get a compile error pointing at
+  `grx::shared_memory<T>()` — dynamic shared memory, which does work; `grxcc`
+  collects static `__shared__` itself (section 7.10).
 * **Descriptors are device slots, not values** (section 7.11), and the engine
   bypasses the MMU, so the memory it reads has to be physically addressed —
   hence `grxMallocPhysical`.
@@ -907,10 +905,11 @@ eight times less work than scaling `P` at Dh=8 — but it changes what
 `grxdnnSoftmaxForward` returns, and that is a public API and a gated kernel.
 
 **The data-type line was wrong about the hardware, in two different ways.**
-bf16 does not exist on this tensor unit in any configuration — there is no knob
-to enable — so it is struck rather than deferred, and `grxblasTensorType_t` has
-no bit for it. int8 does exist but is a build-time option this sysroot does not
-turn on, along with tf32, fp8, fp4, int4, WGMMA and the sparse variants. Since
+bf16 does exist on this tensor unit — it is present in every build where fp16
+is — so it is un-struck and open, not absent; the enum bit, the `hgemm_tcu`
+report and the `grxblasGemmEx` path are the three software pieces still
+missing. int8 does exist but is a build-time option this sysroot does not turn
+on, along with tf32, fp8, fp4, int4, WGMMA and the sparse variants. Since
 no host-side table can be right about a build-time choice, the answer comes
 from the device: `hgemm_tcu_shape` reports the enabled set and
 `grxblasGetTensorTypes` returns it, which is the same mechanism that already
@@ -1293,7 +1292,7 @@ are driven by the graphics path and are not reachable from compute
 (`cuda_mapping.md` 7.8, still open), so `grx::tex<>` addresses and filters in
 SOFTWARE, in the calling warp. That is architecture section 10 rule 5's
 sanctioned exception and nothing wider: an emulation reported through a device
-property, exactly as the warp-shuffle fallback is.
+property, with the property as part of the gate.
 `grxDeviceProp_t.textureIsEmulated` reads 1, `grx-conform` prints it, and the
 TEXTURE GATE fails if it ever stops. A phase gate closed by counting entry
 points that quietly pretended to be hardware would be the worst outcome
@@ -2414,21 +2413,11 @@ this scope`. It works wherever `build/` predates the regeneration, which is the
 
 ---
 
-## Parallel track — `WSHFL` ISA RFC
+## Parallel track — `WSHFL` ISA RFC (closed)
 
-Not a GRXCP phase; a proposal into the GRX-G100 repo, filed at Phase 0 and
-ideally landed before Phase 3.
-
-- **Proposal:** a warp-shuffle instruction with idx / up / down / xor / bfly
-  modes, reading the warp's register file through the operand-collector
-  crossbar `WGATHER` already uses, generalized beyond 4 lanes.
-- **Cost:** RTL + SimX model + a `model_parity` case, plus an area/timing
-  study — the register-file crossbar is already flagged as a possible
-  bottleneck at 4-way issue (`gpu_chip_design.md` §15 item 5), so this is not
-  free.
-- **Payoff:** warp reductions and scans stop being an order of magnitude
-  slow. This is the single highest-leverage hardware change for CUDA-style
-  workload performance.
+The RFC was filed on a stale gap-register entry. The ISA already has `SHFL.*`
+and `VOTE.*`, ungated, and SimX implements them; the LMEM emulation was deleted
+rather than kept as a fallback (cuda_mapping.md 7.1). No ISA change is needed.
 
 ---
 
@@ -2437,7 +2426,6 @@ ideally landed before Phase 3.
 | Risk | Severity | Mitigation |
 |---|---|---|
 | `grxcc` (P4) slips and blocks everything downstream | High | P3 ships prebuilt library kernels via the native VOLT path, so grxBLAS does not wait on `grxcc`; the driver is an orchestrator, not a new frontend |
-| Warp shuffle stays emulated | High for perf | Correct fallback ships in P2; RFC filed at P0; perf gate reports emulated-vs-native separately so the cost is visible |
 | Stream concurrency (P5) blocked on GRX-G100 CP work | Medium | Phase ordering already assumes it; semantics ship in P1 so no API breaks when it lands |
 | FPGA DMA over-write on unaligned copies | Medium, correctness | 64-byte allocation padding from P1 until the tail-`wstrb` fix lands |
 | Conformance pass rate is low and demoralizing | Medium | Publish it from P1 and track it as a trend; the chipStar work's ~36% rv32 number is the precedent for honest reporting |
