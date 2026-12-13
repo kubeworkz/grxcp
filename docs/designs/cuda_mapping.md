@@ -113,7 +113,7 @@ Status legend:
 | `__global__` | `__global__` | `annotate("vortex.kernel")` + `__vx_kentry_<name>` in `.vx_entry` |
 | `__device__` | `__device__` | ordinary device-target function |
 | `__host__ __device__` | same | dual-emission in `grxcc` |
-| `__shared__` (static) | `grx::shared_memory<T>()` + the launch's `sharedMem` | compile error as written — §7.10 |
+| `__shared__` (static) | `__shared__` via `grxcc`; `grx::shared_memory<T>()` when built by hand | per-kernel struct over the CTA's LMEM slot; size in the descriptor's `static_smem` — §7.10 |
 | `__constant__` | `__constant__` | NEW — §7.2 |
 | `__restrict__`, `__ldg` | same | load hints |
 | `kernel<<<g,b,s,st>>>(…)` | same syntax | `__grxPushCallConfiguration` + stub → `grxLaunchKernel` |
