@@ -58,6 +58,8 @@
 #include <grx/grxdnn.h>
 #include <grx/grx_cycles.h>
 
+#include "grx_graph.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -183,10 +185,14 @@ struct Probe {
   // is not part of either of them, whatever the counter does across the
   // boundary. This is the whole reason the number is here.
   int   occupancy = 0;
+  // Slots per launch. Each launch gets its own region so a whole-block replay
+  // cannot let a later launch overwrite an earlier one's slots.
+  int   region_slots = 0;
   std::vector<grxCycleSlot> host;
 
-  Probe(int capacity, int occ)
-      : n(capacity), occupancy(occ), host((size_t)capacity) {
+  Probe(int capacity, int occ, int region_slots_)
+      : n(capacity), occupancy(occ), region_slots(region_slots_),
+        host((size_t)capacity) {
     if (grxMalloc(&dev, (size_t)capacity * sizeof(grxCycleSlot)) != grxSuccess)
       dev = nullptr;
     clear();
@@ -233,41 +239,28 @@ struct Probe {
     c->span += s.span;
   }
 
-  // A stage that is ONE launch. Summarising the whole buffer is right here and
-  // only here.
-  StageCost take(const char* name) {
-    StageCost c;
-    c.name = name;
-    if (!fetch()) return c;
-    c.valid = true;
-    fold(host.data(), n, &c);
-    if (c.warps == 0) c.valid = false;
-    clear();
-    return c;
+  grxCycleSlot* region(int i) const {
+    return (grxCycleSlot*)dev + (size_t)i * (size_t)region_slots;
   }
 
-  // A stage that is SEVERAL launches, each in its own region of the buffer.
+  // A stage that is SEVERAL launches, each in its own region of `base`.
   //
   // The spans are ADDED, not spanned: the launches are ordered on one stream,
   // so the stage costs their sum, and each is measured against its own clock.
   // Taking a span across the regions is exactly the mistake this function
   // exists to stop -- it read a maximum over four unrelated counters and called
   // it attention's cost, and a kernel-selection rule was reverted on it.
-  StageCost take_regions(const char* name, const grxdnnCycleRegion_t* regions,
-                         int count) {
-    StageCost c;
-    c.name = name;
-    if (!fetch()) return c;
-    if (count <= 0) { clear(); return c; }   // no regions: nothing to trust
-    c.valid = true;
+  void fold_regions(const grxCycleSlot* base,
+                    const grxdnnCycleRegion_t* regions, int count,
+                    StageCost* c) const {
     for (int i = 0; i < count; ++i) {
       const int off = regions[i].offset, len = regions[i].slots;
-      if (off < 0 || len <= 0 || off + len > n) { c.valid = false; break; }
-      fold(host.data() + off, len, &c);
+      if (off < 0 || len <= 0 || off + len > region_slots) {
+        c->valid = false;
+        continue;
+      }
+      fold(base + off, len, c);
     }
-    if (c.warps == 0) c.valid = false;
-    clear();
-    return c;
   }
 };
 
@@ -296,7 +289,9 @@ bool profile(grxblasHandle_t bh, grxdnnHandle_t dh, const Shape& sh,
   grxGetDeviceProperties(&dprop, 0);
   const int occupancy =
       dprop.maxWarpsPerMultiProcessor * dprop.multiProcessorCount;
-  Probe probe(cap + 8, occupancy);
+  const int region_slots = cap + 8;
+  const int max_launches = 64;
+  Probe probe(region_slots * max_launches, occupancy, region_slots);
   if (!probe.dev) return false;
 
   Buf *x = upload((size_t)S * D, 1), *g1 = upload(D, 2), *b1 = upload(D, 3),
@@ -315,8 +310,28 @@ bool profile(grxblasHandle_t bh, grxdnnHandle_t dh, const Shape& sh,
   grxdnnAttentionWorkspaceSize(1, H, S, Dh, &ws_bytes);
   Buf ws(ws_bytes);
 
-  grxdnnSetCycleProbe(dh, (grxCycleSlot*)probe.dev, probe.n);
-  grxblasSetCycleProbe(bh, (grxCycleSlot*)probe.dev, probe.n);
+  grxdnnSetCycleProbe(dh, (grxCycleSlot*)probe.dev, region_slots);
+  grxblasSetCycleProbe(bh, (grxCycleSlot*)probe.dev, region_slots);
+  probe.clear();
+
+  // Resolve grxBLAS's one-time tensor-core shape query OUTSIDE capture, and do
+  // it BEFORE the calibration so the calibration is the last thing before the
+  // measured block -- the same ordering the baseline was recorded with. Under
+  // capture the query's launch is suppressed, and the host read that follows it
+  // falls back to the reference sgemm, which is not the kernel this bench
+  // measures. The warm-up's result is overwritten by the replay.
+  grxblasSgemmStridedBatched(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, Dh, S, D, &one,
+                             Wq->f(), D, (long long)Dh, h1.f(), D, 0,
+                             &zero, q.f(), Dh, (long long)S * Dh, H);
+  // The attention and output projections use the non-strided entry point,
+  // which loads its own context and asks the shape question again.
+  grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, D, S, Dh, &one,
+               Wo->f(), D, a.f(), Dh, &zero, p.f(), D);
+  // grxDNN's attention owns a grxBLAS handle of its own, and that context
+  // asks the shape question on its first GEMM.
+  grxdnnAttentionForward(dh, 1, H, S, Dh, q.f(), k.f(), v.f(),
+                         GRXDNN_ATTN_MASK_CAUSAL, ws.p, ws_bytes, a.f());
+  grxDeviceSynchronize();
   probe.clear();
 
   // Calibrate the counter before trusting an absolute reading from it.
@@ -349,7 +364,7 @@ bool profile(grxblasHandle_t bh, grxdnnHandle_t dh, const Shape& sh,
                              h1.f(), D);
       grxCycleSummary s{};
       if (!probe.fetch()) { got_all = false; break; }
-      grxCycleSummarize(probe.host.data(), probe.n, &s);
+      grxCycleSummarize(probe.host.data(), region_slots, &s);
       if (s.warps == 0) { got_all = false; break; }
       g_calib[i] = s.firstStart;
     }
@@ -375,144 +390,232 @@ bool profile(grxblasHandle_t bh, grxdnnHandle_t dh, const Shape& sh,
     if (g_calibrate_only) return false;
   }
 
-  grxdnnLayerNormForward(dh, S, D, x->f(), D, g1->f(), b1->f(), eps, h1.f(), D);
-  out->push_back(probe.take("layernorm 1"));
+  // THE WHOLE BLOCK IS CAPTURED IN ONE GRAPH, REPLAYED ONCE, AND THEN
+  // MEASURED. The probe buffer is reused by every launch, so a single replay
+  // would leave only the last launch's slots. Each launch is given its own
+  // region instead: the probe pointer moves to the next region before the
+  // launch, the graph records that pointer, and the replay writes each launch
+  // into its own region. The measurement pass then folds the regions per stage.
+  //
+  // The attention call is one mark for four launches: grxDNN already gives each
+  // of its four launches a region inside the attention buffer, and
+  // grxdnnGetCycleRegions says where they are.
+  struct Mark { const char* name; int region; int stage; };
+  std::vector<Mark> marks;
+  int next_region = 0;
+  auto mark = [&](const char* name, int stage) {
+    if (next_region >= max_launches) {
+      std::printf("  FAIL  probe regions exhausted at %s\n", name);
+      ++failures;
+      return;
+    }
+    const int r = next_region++;
+    grxdnnSetCycleProbe(dh, probe.region(r), region_slots);
+    grxblasSetCycleProbe(bh, probe.region(r), region_slots);
+    marks.push_back({name, r, stage});
+  };
+
+  grxGraph_t graph = nullptr;
+  if (grxGraphBeginCapture(nullptr) != grxSuccess) {
+    std::printf("  FAIL  could not begin graph capture\n");
+    ++failures;
+    return false;
+  }
+
+  mark("layernorm 1", 0);
+  grxdnnLayerNormForward(dh, S, D, x->f(), D, g1->f(), b1->f(), eps,
+                         h1.f(), D);
 
   // The three projections, measured together: they are the same shape and the
   // same kernel, and splitting them would report one number three times.
-  {
-    struct P { Buf* w; Buf* b; Buf* o; };
-    const P ps[3] = {{Wq, bq, &q}, {Wk, bk, &k}, {Wv, bv, &v}};
-    uint64_t total = 0, bias_total = 0;
-    uint64_t pre = 0, bias_pre = 0;
-    int launches = 0, bias_launches = 0;
-    bool valid = true, bias_valid = true;
-    int warps = 0, qkv_live = 0, bias_warps = 0, bias_live = 0;
-    for (const P& pr : ps) {
-      grxblasSgemmStridedBatched(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, Dh, S, D, &one,
-                                 pr.w->f(), D, (long long)Dh, h1.f(), D, 0,
-                                 &zero, pr.o->f(), Dh, (long long)S * Dh, H);
-      const StageCost c = probe.take("qkv");
-      total += c.span; valid = valid && c.valid; warps = c.warps;
-      pre += c.preamble; launches += c.launches;
-      if (c.maxLive > qkv_live) qkv_live = c.maxLive;
-
-      // THESE SIX LAUNCHES WERE THROWN AWAY, and the comment that threw them
-      // away said they were "counted with the other biases". They were not.
-      // probe.clear() discarded the slots and no stage absorbed them, so the
-      // block total omitted 3 x H real launches -- an estimated 4.2% at S=16
-      // and 5.5% at S=8. Every SHARE reported by this bench was therefore a
-      // fraction of a denominator that was too small, including the attention
-      // share that has been published.
-      //
-      // The blocking RATIO was unharmed: it is naive over blocked and both
-      // totals omitted the same six launches. A ratio survives a wrong
-      // denominator when both sides carry it. A share does not.
-      //
-      // Read after each head and SUMMED, for the reason the out projection is:
-      // MCYCLE is not comparable across launches, so one read after the loop
-      // would be a maximum over H unrelated clocks with the smaller head
-      // vanishing into the larger.
-      for (int hh = 0; hh < H; ++hh) {
-        grxdnnAddBiasForward(dh, S, Dh, pr.o->f() + (size_t)hh * S * Dh, Dh,
-                             pr.b->f() + (size_t)hh * Dh,
-                             pr.o->f() + (size_t)hh * S * Dh, Dh);
-        const StageCost bc = probe.take("qkv bias");
-        bias_total += bc.span;
-        bias_pre += bc.preamble; bias_launches += bc.launches;
-        bias_valid = bias_valid && bc.valid;
-        bias_warps = bc.warps;
-        if (bc.maxLive > bias_live) bias_live = bc.maxLive;
-      }
+  struct P { Buf* w; Buf* b; Buf* o; };
+  const P ps[3] = {{Wq, bq, &q}, {Wk, bk, &k}, {Wv, bv, &v}};
+  for (const P& pr : ps) {
+    mark("qkv", 1);
+    grxblasSgemmStridedBatched(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, Dh, S, D, &one,
+                               pr.w->f(), D, (long long)Dh, h1.f(), D, 0,
+                               &zero, pr.o->f(), Dh, (long long)S * Dh, H);
+    // THESE SIX LAUNCHES WERE THROWN AWAY, and the comment that threw them
+    // away said they were "counted with the other biases". They were not.
+    // probe.clear() discarded the slots and no stage absorbed them, so the
+    // block total omitted 3 x H real launches -- an estimated 4.2% at S=16
+    // and 5.5% at S=8. Every SHARE reported by this bench was therefore a
+    // fraction of a denominator that was too small, including the attention
+    // share that has been published.
+    //
+    // The blocking RATIO was unharmed: it is naive over blocked and both
+    // totals omitted the same six launches. A ratio survives a wrong
+    // denominator when both sides carry it. A share does not.
+    //
+    // Read after each head and SUMMED, for the reason the out projection is:
+    // MCYCLE is not comparable across launches, so one read after the loop
+    // would be a maximum over H unrelated clocks with the smaller head
+    // vanishing into the larger.
+    for (int hh = 0; hh < H; ++hh) {
+      mark("qkv bias", 2);
+      grxdnnAddBiasForward(dh, S, Dh, pr.o->f() + (size_t)hh * S * Dh, Dh,
+                           pr.b->f() + (size_t)hh * Dh,
+                           pr.o->f() + (size_t)hh * S * Dh, Dh);
     }
-    StageCost c; c.name = "qkv proj (3 GEMMs)"; c.span = total;
-    c.valid = valid; c.warps = warps; c.maxLive = qkv_live;
-    c.preamble = pre; c.launches = launches;
-    out->push_back(c);
-
-    // Its own stage rather than folded into the GEMM it follows: it is a
-    // different kernel doing a different amount of work, and it is the
-    // bias-into-GEMM-epilogue fusion candidate. A fusion cannot be priced
-    // against a cost nobody records.
-    StageCost b; b.name = "qkv bias (3 x H)"; b.span = bias_total;
-    b.preamble = bias_pre; b.launches = bias_launches;
-    b.valid = bias_valid; b.warps = bias_warps; b.maxLive = bias_live;
-    out->push_back(b);
   }
 
   // ATTENTION, MEASURED ONE LAUNCH AT A TIME.
   //
   // It is four launches -- the scores GEMM, the mask, the softmax, the output
-  // GEMM -- each writing its own region of one probe buffer. This used to
-  // summarise the whole buffer and call the result attention's cost. It was
-  // not: MCYCLE restarts at zero at EVERY launch (grx_cycles.h), so those four
-  // regions carry four unrelated clocks and a span across them is a maximum
-  // over strangers. The reading was not merely imprecise -- it reported 64
-  // warps live at once on a device that holds 16, and grxBLAS's kernel-
-  // selection rule was reverted on a 27.6% "regression" measured with it.
-  //
-  // grxdnnGetCycleRegions says where each launch wrote. Each is summarised
-  // against its own clock and the spans are ADDED, because the launches are
-  // ordered on one stream and the stage costs their sum.
-  {
-    const grxdnnStatus_t st =
-        grxdnnAttentionForward(dh, 1, H, S, Dh, q.f(), k.f(), v.f(),
-                               GRXDNN_ATTN_MASK_CAUSAL, ws.p, ws_bytes, a.f());
-    grxdnnCycleRegion_t regions[8];
-    int nregions = 0;
-    grxdnnGetCycleRegions(dh, regions, 8, &nregions);
-    if (nregions > 8) nregions = 8;
-    StageCost c = probe.take_regions("attention (2 GEMMs+mask+softmax)",
-                                     regions, nregions);
-    if (st != GRXDNN_STATUS_SUCCESS) c.valid = false;
-    out->push_back(c);
-  }
+  // GEMM -- each writing its own region of the attention buffer. MCYCLE
+  // restarts at zero at EVERY launch (grx_cycles.h), so those four regions
+  // carry four unrelated clocks and a span across them is a maximum over
+  // strangers. grxdnnGetCycleRegions says where each launch wrote; each is
+  // summarised against its own clock and the spans are ADDED.
+  mark("attention", 3);
+  const grxdnnStatus_t st =
+      grxdnnAttentionForward(dh, 1, H, S, Dh, q.f(), k.f(), v.f(),
+                             GRXDNN_ATTN_MASK_CAUSAL, ws.p, ws_bytes, a.f());
+  // Read the attention regions NOW. grxdnnGetCycleRegions reports the LAST
+  // grxDNN call's regions, and the block makes several more after this one;
+  // asking after the replay would return the last bias's single region.
+  grxdnnCycleRegion_t attn_regions[8];
+  int attn_nregions = 0;
+  grxdnnGetCycleRegions(dh, attn_regions, 8, &attn_nregions);
+  if (attn_nregions > 8) attn_nregions = 8;
 
   // The output projection is H SEPARATE LAUNCHES, and for the same reason it is
   // read after each one and the spans added. Read once at the end it spanned
   // two launches, which on this device meant a maximum over two clocks that
   // both started at zero -- the smaller head simply vanished into the larger.
-  {
-    StageCost c; c.name = "out proj (H GEMMs)"; c.valid = true;
-    for (int hh = 0; hh < H; ++hh) {
-      const float* beta = (hh == 0) ? &zero : &one;
-      grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, D, S, Dh, &one,
-                   Wo->f() + (size_t)hh * Dh * D, D,
-                   a.f() + (size_t)hh * S * Dh, Dh, beta, p.f(), D);
-      const StageCost one_head = probe.take("out proj");
-      c.span += one_head.span;
-      c.warps = one_head.warps;
-      if (one_head.maxLive > c.maxLive) c.maxLive = one_head.maxLive;
-      c.overOccupancy |= one_head.overOccupancy;
-      c.preamble += one_head.preamble; c.launches += one_head.launches;
-      if (!one_head.valid) c.valid = false;
-    }
-    out->push_back(c);
+  for (int hh = 0; hh < H; ++hh) {
+    const float* beta = (hh == 0) ? &zero : &one;
+    mark("out proj", 4);
+    grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, D, S, Dh, &one,
+                 Wo->f() + (size_t)hh * Dh * D, D,
+                 a.f() + (size_t)hh * S * Dh, Dh, beta, p.f(), D);
   }
 
+  mark("bias", 5);
   grxdnnAddBiasForward(dh, S, D, p.f(), D, bo->f(), p.f(), D);
-  out->push_back(probe.take("bias"));
 
+  mark("residual", 6);
   grxMemcpy(x2.p, p.p, sd, grxMemcpyDefault);
   grxblasSaxpy(bh, S * D, &one, x->f(), 1, x2.f(), 1);
-  out->push_back(probe.take("residual (saxpy)"));
 
-  grxdnnLayerNormForward(dh, S, D, x2.f(), D, g2->f(), b2->f(), eps, h2.f(), D);
-  out->push_back(probe.take("layernorm 2"));
+  mark("layernorm 2", 7);
+  grxdnnLayerNormForward(dh, S, D, x2.f(), D, g2->f(), b2->f(), eps,
+                         h2.f(), D);
 
+  mark("mlp GEMM 1", 8);
   grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, F, S, D, &one,
                W1->f(), F, h2.f(), D, &zero, f1.f(), F);
-  out->push_back(probe.take("mlp GEMM 1 (D->F)"));
 
+  mark("bias", 9);
   grxdnnAddBiasForward(dh, S, F, f1.f(), F, bf1->f(), f1.f(), F);
-  out->push_back(probe.take("bias"));
 
+  mark("gelu", 10);
   grxdnnGeluForward(dh, S, F, f1.f(), F, GRXDNN_GELU_TANH, act.f(), F);
-  out->push_back(probe.take("gelu"));
 
+  mark("mlp GEMM 2", 11);
   grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, D, S, F, &one,
                W2->f(), D, act.f(), F, &zero, f2.f(), D);
-  out->push_back(probe.take("mlp GEMM 2 (F->D)"));
+
+  if (grxGraphEndCapture(&graph) != grxSuccess || !graph) {
+    std::printf("  FAIL  could not end graph capture\n");
+    ++failures;
+    return false;
+  }
+
+  int graph_launches = 0, graph_copies = 0;
+  for (size_t i = 0; i < grxGraphOpCount(graph); ++i) {
+    grxGraphOpDesc d{};
+    if (grxGraphGetOpDesc(graph, i, &d) != grxSuccess) continue;
+    if (d.kind == GRX_GRAPH_OP_LAUNCH) {
+      ++graph_launches;
+      std::printf("  launch %2d  %-16s grid %u,%u,%u  block %u,%u,%u  "
+                  "shared %u  args %u\n",
+                  graph_launches, d.name, d.grid[0], d.grid[1], d.grid[2],
+                  d.block[0], d.block[1], d.block[2], d.shared, d.args_size);
+    } else {
+      ++graph_copies;
+    }
+  }
+
+  if (grxGraphLaunch(graph, nullptr) != grxSuccess) {
+    std::printf("  FAIL  graph replay\n");
+    ++failures;
+    grxGraphDestroy(graph);
+    return false;
+  }
+  grxGraphDestroy(graph);
+
+  if (!probe.fetch()) {
+    std::printf("  FAIL  could not read the probe buffer\n");
+    ++failures;
+    return false;
+  }
+
+  const grxCycleSlot* base = probe.host.data();
+  auto region = [&](int r) {
+    return base + (size_t)r * (size_t)region_slots;
+  };
+
+  // The marks are in BLOCK ORDER, and the qkv projections and their biases are
+  // interleaved: proj, bias, bias, proj, bias, bias, proj, bias, bias. Folding
+  // by position -- "the first three marks are the projections" -- therefore
+  // mixed the two stages: it read one GEMM and two biases as the projection,
+  // and two GEMMs and four biases as the bias stage. Their totals stayed almost
+  // the same, which is why the split looked like a measurement and not a bug.
+  // Each mark carries the stage it belongs to, and the fold follows the marks
+  // in the order the block issued them.
+  static const char* const stage_names[12] = {
+      "layernorm 1",
+      "qkv proj (3 GEMMs)",
+      "qkv bias (3 x H)",
+      "attention (2 GEMMs+mask+softmax)",
+      "out proj (H GEMMs)",
+      "bias",
+      "residual (saxpy)",
+      "layernorm 2",
+      "mlp GEMM 1 (D->F)",
+      "bias",
+      "gelu",
+      "mlp GEMM 2 (F->D)",
+  };
+  out->clear();
+  for (const char* name : stage_names) {
+    StageCost c;
+    c.name = name;
+    c.valid = true;
+    out->push_back(c);
+  }
+  for (const Mark& mk : marks) {
+    StageCost one;
+    one.valid = true;
+    if (std::strcmp(mk.name, "attention") == 0) {
+      probe.fold_regions(region(mk.region), attn_regions, attn_nregions, &one);
+    } else {
+      probe.fold(region(mk.region), region_slots, &one);
+    }
+    StageCost& c = (*out)[mk.stage];
+    c.span += one.span;
+    c.preamble += one.preamble;
+    c.launches += one.launches;
+    c.warps = one.warps;
+    if (one.maxLive > c.maxLive) c.maxLive = one.maxLive;
+    c.overOccupancy |= one.overOccupancy;
+    if (one.cores > c.cores) c.cores = one.cores;
+    if (one.coreSkew > c.coreSkew) c.coreSkew = one.coreSkew;
+    if (one.warps == 0) c.valid = false;
+    if (!one.valid) c.valid = false;
+  }
+  if (st != GRXDNN_STATUS_SUCCESS) (*out)[3].valid = false;
+
+  const int measured = [&] {
+    int n = 0;
+    for (const StageCost& c : *out) n += c.launches;
+    return n;
+  }();
+  std::printf("  graph: %d launches, %d copies; probes counted %d launches\n",
+              graph_launches, graph_copies, measured);
+  expect(graph_launches == measured,
+         "the graph recorded every block launch the probes counted");
 
   grxdnnSetCycleProbe(dh, nullptr, 0);
   grxblasSetCycleProbe(bh, nullptr, 0);
