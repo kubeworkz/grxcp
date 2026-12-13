@@ -18,3 +18,6 @@ tests/libs/pta_gemm_distribution.txt  -text
 # The first board's canary's golden bundle: generated, held to the SHA-256s in
 # its manifest and SHA256SUMS, and never edited.
 docs/designs/canary/**          -text
+# The M2 logits dumps: generated, compared or hashed in the E6 record, and
+# never edited.
+docs/evidence/wake_word_m2/logits_*.txt  -text

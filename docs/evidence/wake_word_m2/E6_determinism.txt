@@ -1,0 +1,13 @@
+wake-word M2 determinism; ONE FRAME ON RTLSIM, TWO RUNS ON SIMX, NOT THE FULL SPLIT
+device: GRX-G100, simx and rtlsim
+rtlsim build: trace/debug build32, -O0; a parity check, not a latency or full-split result
+split: frame 0 of the 120 held-out frames; the other 119 did not run on rtlsim
+simx side: logits_simx.txt, 120 frames, in this bundle
+rtlsim side: logits_rtlsim_1.txt, 1 frame
+frame 0: label 0 and prediction 0 on both backends; all 12 classes agree to under one fp16 step
+frame 0 gap: max |diff| 4.47e-07 at c8 = 0.0073 of the fp16 step at that value; largest step-relative gap 0.375 at c7
+replay: frame 0 on simx, run twice (logits_simx_1_run1.txt, logits_simx_1_run2.txt); rc 0 both, 350 bytes both, in this bundle
+replay command: test_wake_word_m2 build-real/wake_word_m2_kernels.vxbin --frames 1 --runs 1 --dump-logits FILE, once per run
+replay hashes: sha256 7d04ee39b16880d99e1760b2f7f135e22b8cf7468adb7798cccc23d51be5cb39 on both; they match
+replay on rtlsim: NOT MEASURED; one rtlsim run was made
+E6 is NOT signed: one frame, two simx runs, and an rtlsim replay is still missing

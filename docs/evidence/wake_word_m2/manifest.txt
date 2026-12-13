@@ -9,3 +9,8 @@ train: tests/libs/wake_word_m2_train_manifest.txt, 480 frames (generated from se
 latency runs: 20
 model: tests/libs/wake_word_m2_model.txt
 bundle: /mnt/c/Users/kubew/grxcp/tests/libs/../../build-real/wake-word-m2
+rtlsim command: test_wake_word_m2 build-real/rtlsim/wake_word_m2_kernels.vxbin --frames 1 --runs 1 --dump-logits build-real/m2/logits_rtlsim_1.txt
+rtlsim device: GRX-G100 (rtlsim)
+rtlsim build: trace/debug build32 with -O0; a parity check, not a latency or full-split result
+rtlsim logits: logits_rtlsim_1.txt, 1 frame, copied from build-real/m2/logits_rtlsim_1.txt
+rtlsim vs simx, frame 0: label 0 and prediction 0 on both; max |diff| 4.47e-07 at c8 = 0.0073 of the fp16 step at that value; largest step-relative gap 0.375 at c7, under one step

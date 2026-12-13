@@ -321,11 +321,20 @@ p95 30.54 s, p99 34.26 s. The host was not idle: the desktop and agent
 processes used about one core of twelve in a sample. An earlier run gave p50
 21.75 s, p95 33.00 s, p99 36.84 s; the rerun's p50 was 0.23 s higher, while
 p95 and p99 fell. That is a simulator wall-clock, not G2 and not a device
-result. The generated bundle is written to `build-real/wake-word-m2`, and the same
-text files are committed under `docs/evidence/wake_word_m2`:
-`E2_accuracy.txt`, `E3_latency.txt` and `manifest.txt`. E3 predates the 20 ms
-hop in the model card; its G2 line records that the hop was not fixed at that
-run.
+result. The generated bundle is written to `build-real/wake-word-m2`. Its
+`E2_accuracy.txt` and `E3_latency.txt` are committed under
+`docs/evidence/wake_word_m2` as they are; the committed `manifest.txt` is the
+generated one plus five rtlsim lines. The four logits dumps come from other
+runs: `logits_simx.txt` from the 120-frame simx gate, `logits_simx_1_run1.txt`
+and `logits_simx_1_run2.txt` from two one-frame simx runs, and
+`logits_rtlsim_1.txt` from the one-frame rtlsim run. `E6_determinism.txt` is
+written by hand from those runs. E3 predates the 20 ms hop in the model card;
+its G2 line records that the hop was not fixed at that run. Frame 0 of
+`logits_rtlsim_1.txt` has the same label and the same prediction as frame 0 of
+`logits_simx.txt`. Its largest logit gap is 4.47e-07 at c8, or 0.0073 of the
+fp16 step at that value; the largest step-relative gap is 0.375, at c7, still
+under one step.
+The other 119 frames did not run on rtlsim.
 
 **Not measured: the developer board's accuracy, latency and cycles.** The board
 gate is open. The tier-2 gate runs only with `GRXCP_RUN_M2=1` because the full
