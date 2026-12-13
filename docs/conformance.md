@@ -10,14 +10,14 @@ The denominator is a curated surface, not the whole CUDA API — see the note at
 
 | Category | Total | Mapped | Partial | Refused | Absent |
 |---|---|---|---|---|---|
-| device | 12 | 6 | 2 | 2 | 2 |
+| device | 12 | 5 | 3 | 2 | 2 |
 | error | 4 | 4 | 0 | 0 | 0 |
-| event | 7 | 6 | 1 | 0 | 0 |
+| event | 7 | 4 | 3 | 0 | 0 |
 | graph | 3 | 0 | 0 | 0 | 3 |
 | interop | 1 | 0 | 0 | 0 | 1 |
 | ipc | 2 | 0 | 0 | 0 | 2 |
 | launch | 9 | 0 | 6 | 0 | 3 |
-| memory | 24 | 9 | 8 | 2 | 5 |
+| memory | 24 | 4 | 13 | 2 | 5 |
 | module | 6 | 4 | 1 | 0 | 1 |
 | profiler | 2 | 0 | 0 | 0 | 2 |
 | stream | 10 | 4 | 3 | 0 | 3 |
@@ -28,18 +28,26 @@ The denominator is a curated surface, not the whole CUDA API — see the note at
 | CUDA | GRXCP | Caveat |
 |---|---|---|
 | `cudaGetDeviceProperties` | `grxGetDeviceProperties` | fields the stack cannot source report -1 rather than a guess; the barrier count is unknown today |
+| `cudaMemGetInfo` | `grxMemGetInfo` | on the NPU, free is reported as total because its DDR is shared and there is no memory-info query |
 | `cudaDeviceCanAccessPeer` | `grxDeviceCanAccessPeer` | always reports no: there is no peer path in hardware yet |
+| `cudaMalloc` | `grxMalloc` | refused on the PTA chiplet, which has no memory of its own |
+| `cudaMallocHost` | `grxMallocHost` | refused on the NPU and PTA, which have no driver mapping for host memory |
 | `cudaHostAlloc` | `grxMallocHost` | the write-combining and portable flags are ignored; there is no hardware distinction to honour |
 | `cudaMallocManaged` | `grxMallocManaged` | refused on backends whose command processor has no page-table walker, rather than returning a pointer that is not really managed |
 | `cudaMemcpy` | `grxMemcpy` | a copy kind that contradicts the allocation map is rejected where CUDA leaves it undefined |
+| `cudaMemcpyAsync` | `grxMemcpyAsync` | on the NPU the copy is synchronous because there is no queue to enqueue onto; the PTA has no memory to copy to |
 | `cudaMemcpy2D` | `grxMemcpy2D` | decomposed into row transfers; a strided descriptor path is a follow-up |
 | `cudaMemcpy2DAsync` | `grxMemcpy2DAsync` | see cudaMemcpy2D |
+| `cudaMemset` | `grxMemset` | not available on the NPU, which has no queue, or the PTA, which has no memory |
+| `cudaMemsetAsync` | `grxMemsetAsync` | see cudaMemset |
 | `cudaMemcpyToSymbol` | `grxMemcpyToSymbol` | grxcc registers device symbols from the ELF; a write after the module is loaded reloads it (cuda_mapping.md 7.23) |
 | `cudaMemcpyFromSymbol` | `grxMemcpyFromSymbol` | __constant__ only: the driver gives the host no view of a loaded module, so a __device__ symbol a kernel wrote cannot be read back and is refused |
 | `cudaGetSymbolAddress` | `grxGetSymbolAddress` | returns the link address, which is where the loader puts it; grxMemcpy will not accept it, because the allocation map does not own it |
 | `cudaStreamCreate` | `grxStreamCreate` | ordering is correct; streams do not yet run concurrently because the command processor defaults to one queue |
 | `cudaStreamCreateWithFlags` | `grxStreamCreateWithFlags` | see cudaStreamCreate |
 | `cudaStreamCreateWithPriority` | `grxStreamCreateWithPriority` | priority reaches the queue but has no effect until multi-queue arbitration is wired |
+| `cudaEventCreate` | `grxEventCreate` | refused on devices without an event capability (the NPU and PTA) |
+| `cudaEventCreateWithFlags` | `grxEventCreateWithFlags` | see cudaEventCreate |
 | `cudaEventElapsedTime` | `grxEventElapsedTime` | brackets execution with the driver's host-clock timestamps, not device ones -- on a simulator that measures the simulator; reported by eventTimingIsDeviceSide |
 | `cudaLaunchKernel` | `grxLaunchKernel` | requires a registered parameter layout; a stub without one is refused rather than packed by guesswork |
 | `cudaLaunchCooperativeKernel` | `grxLaunchCooperativeKernel` | the grid must cover every core; the barrier is cluster-scoped, so this_grid().sync() is unavailable on a multi-cluster device (cuda_mapping.md 7.17) |
