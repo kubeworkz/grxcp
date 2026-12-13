@@ -335,6 +335,11 @@ void print_markdown(const std::vector<Check>& checks, const DeviceFacts& facts) 
                     ? "lowered to read-only global memory; no broadcast "
                       "bandwidth advantage"
                     : "constant cache");
+    std::printf("| Textures | %s |\n",
+                facts.texture_emulated
+                    ? "SOFTWARE: the calling warp addresses and filters; a "
+                      "bilinear fetch is four global loads, not a cache hit"
+                    : "TEX units");
     std::printf("| Managed memory | %s |\n",
                 facts.managed_memory ? "available"
                                      : "refused on this backend");

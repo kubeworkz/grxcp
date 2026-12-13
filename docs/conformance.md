@@ -21,13 +21,13 @@ The denominator is a curated surface, not the whole CUDA API — see the note at
 | module | 6 | 4 | 1 | 0 | 1 |
 | profiler | 2 | 0 | 0 | 0 | 2 |
 | stream | 10 | 4 | 3 | 0 | 3 |
-| texture | 3 | 0 | 0 | 0 | 3 |
+| texture | 3 | 0 | 3 | 0 | 0 |
 
 ## Partial: works, with a caveat
 
 | CUDA | GRXCP | Caveat |
 |---|---|---|
-| `cudaGetDeviceProperties` | `grxGetDeviceProperties` | fields the stack cannot source report -1 rather than a guess; numRegs and barrier count are unknown today |
+| `cudaGetDeviceProperties` | `grxGetDeviceProperties` | fields the stack cannot source report -1 rather than a guess; the barrier count is unknown today |
 | `cudaDeviceCanAccessPeer` | `grxDeviceCanAccessPeer` | always reports no: there is no peer path in hardware yet |
 | `cudaHostAlloc` | `grxMallocHost` | the write-combining and portable flags are ignored; there is no hardware distinction to honour |
 | `cudaMallocManaged` | `grxMallocManaged` | refused on backends whose command processor has no page-table walker, rather than returning a pointer that is not really managed |
@@ -43,10 +43,13 @@ The denominator is a curated surface, not the whole CUDA API — see the note at
 | `cudaEventElapsedTime` | `grxEventElapsedTime` | brackets execution with the driver's host-clock timestamps, not device ones -- on a simulator that measures the simulator; reported by eventTimingIsDeviceSide |
 | `cudaLaunchKernel` | `grxLaunchKernel` | requires a registered parameter layout; a stub without one is refused rather than packed by guesswork |
 | `cudaLaunchKernelExC` | `grxLaunchKernelEx` | cluster dimension, cooperative and priority attributes are honoured; the shared-memory carve-out attribute is refused because the hardware register does not exist |
-| `cudaFuncGetAttributes` | `grxFuncGetAttributes` | numRegs reports -1 until the toolchain emits register metadata |
+| `cudaFuncGetAttributes` | `grxFuncGetAttributes` | numRegs is measured by grxcc from the device ELF; -1 when it cannot measure the call graph, and it does not bound occupancy |
 | `cudaOccupancyMaxActiveBlocksPerMultiprocessor` | `grxOccupancyMaxActiveBlocksPerMultiprocessor` | computed from the CTA dispatcher's warp, slot and shared-memory bounds; there is no register bound because the dispatcher does not gate admission on registers |
 | `cudaOccupancyMaxPotentialBlockSize` | `grxOccupancyMaxPotentialBlockSize` | see cudaOccupancyMaxActiveBlocksPerMultiprocessor |
 | `cuLaunchKernel` | `grxLaunchFunction` | takes one packed argument blob rather than CUDA's void** plus extra array |
+| `cudaCreateTextureObject` | `grxCreateTextureObject` | SOFTWARE sampling: the TEX units are driven by the graphics path and unreachable from compute, so the calling warp addresses and filters. Reported by grxDeviceProp_t.textureIsEmulated. float and float4 only; filter weights are full-precision where NVIDIA quantizes to 8 bits |
+| `cudaDestroyTextureObject` | `grxDestroyTextureObject` | see cudaCreateTextureObject |
+| `cudaMallocArray` | `grxMallocArray` | a pitched device allocation, not an opaque swizzled array -- there is no texture unit to swizzle for |
 
 ## Refused: declared, returns `grxErrorNotSupported`
 
@@ -82,9 +85,6 @@ Failing at compile time is the point. A mystery at runtime would be worse.
 | `cudaGraphInstantiate` | see cudaGraphCreate |
 | `cudaIpcGetMemHandle` | no cross-process device memory sharing |
 | `cudaIpcOpenMemHandle` | see cudaIpcGetMemHandle |
-| `cudaCreateTextureObject` | the texture units exist in hardware but are driven by the graphics path and not exposed to compute yet |
-| `cudaDestroyTextureObject` | see cudaCreateTextureObject |
-| `cudaMallocArray` | see cudaCreateTextureObject |
 | `cudaGraphicsGLRegisterBuffer` | no graphics interop surface |
 | `cudaProfilerStart` | use grx-prof; there is no in-process profiler control API |
 | `cudaProfilerStop` | see cudaProfilerStart |
@@ -92,16 +92,6 @@ Failing at compile time is the point. A mystery at runtime would be worse.
 ## Refusal verification
 
 4 of 4 refused entry points verified to actually refuse at runtime.
-
-Three of those 57 are the texture entry points, and they are **PARTIAL for a
-reason worth reading before the percentage is used for anything**:
-`cudaCreateTextureObject`, `cudaDestroyTextureObject` and `cudaMallocArray`
-work, and they sample in SOFTWARE. The TEX units are driven by the graphics
-path and are not reachable from compute (`cuda_mapping.md` 7.8), so the calling
-warp does the addressing and filtering — a bilinear fetch is four global loads
-and the arithmetic between them. `grxDeviceProp_t.textureIsEmulated` reads 1,
-this report prints it, and tier 2's TEXTURE GATE fails if it ever stops
-reading 1 while the software path is still what runs.
 
 ## Behaviour a port will notice
 
@@ -111,6 +101,7 @@ reading 1 while the software path is still what runs.
 | Warp shuffle | native |
 | Event elapsed time | host clock; measures submission, not device execution |
 | `__constant__` | lowered to read-only global memory; no broadcast bandwidth advantage |
+| Textures | SOFTWARE: the calling warp addresses and filters; a bilinear fetch is four global loads, not a cache hit |
 | Managed memory | refused on this backend |
 | Atomics | absent: this build has `VX_CFG_EXT_A_ENABLED` off, and an AMO instruction aborts rather than faulting |
 
