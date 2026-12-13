@@ -14,17 +14,16 @@
 //
 // NO PERMUTE ANYWHERE, WHICH IS THE POINT.
 //
-// The reference does what torch does: project to [S, D], reshape to
-// [S, H, Dh], permute to [H, S, Dh] for attention, and permute back afterwards.
-// GRXCP has no permute op and does not need one. The projection is a
-// strided-batched GEMM over the weight matrix's COLUMN BLOCKS -- head h's
-// weights are a [D, Dh] slice at offset h*Dh with the same leading dimension,
-// so the batch stride is Dh -- and it lands directly in [H][S][Dh], which is
-// the layout attention wants. Coming back out, the output projection is one
-// accumulating GEMM per head into the same result, because head h's slice of
-// Wo is a row block. Two permutes that a naive port would pay for do not exist
-// here, and that is a consequence of the layout algebra rather than an
-// optimisation.
+// The reference does what torch does: project to [S, D], reshape to [S, H, Dh],
+// permute to [H, S, Dh] for attention, and permute back afterwards. GRXCP has
+// no permute op and does not need one. The projection is a strided-batched GEMM
+// over the weight matrix's COLUMN BLOCKS -- head h's weights are a [D, Dh] slice
+// at offset h*Dh with the same leading dimension, so the batch stride is Dh --
+// and it lands directly in [H][S][Dh], which is the layout attention wants.
+// Coming back out, the output projection is one accumulating GEMM per head into
+// the same result, because head h's slice of Wo is a row block. Two permutes
+// that a naive port would pay for do not exist here, and that is a consequence
+// of the layout algebra rather than an optimisation.
 //
 // WATCHED FAILING, and the failures are the whole argument for this file:
 //
@@ -50,6 +49,13 @@
 // not a bound. It is now set from the measurement; see the note where it is
 // computed.
 //
+// THE BLOCK ALSO RUNS THROUGH THE GRAPH RECORDER. The calls below are issued
+// under capture, where the runtime records every launch and every
+// device-to-device copy and executes nothing; the graph is then replayed into
+// the same buffers and every stage is checked on the replay. This is the first
+// step of the graph milestone: it proves the recorded sequence is the block,
+// before anything is fused.
+//
 // The GEMM arguments below are all `N, N` with the operands SWAPPED, which is
 // the row-major-through-a-column-major-library identity applied to each in
 // turn: a row-major (r, c) matrix with leading dimension ld is the column-major
@@ -61,6 +67,7 @@
 #include <grx/grxblas.h>
 #include <grx/grxdnn.h>
 
+#include "grx_graph.h"
 #include "../unit/grx_test.h"
 
 #include <cmath>
@@ -68,6 +75,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -149,6 +157,179 @@ Buf* upload(const std::vector<float>& v) {
   return b;
 }
 
+size_t attention_ws(const Case& c) {
+  size_t bytes = 0;
+  grxdnnAttentionWorkspaceSize(1, (int)c.heads, (int)c.seq,
+                               (int)c.dim / (int)c.heads, &bytes);
+  return bytes;
+}
+
+// Every buffer the block touches. The uploads happen here, before capture
+// starts, so the host-to-device copies are not part of the graph.
+struct Bufs {
+  Buf *dx, *dg1, *db1, *dg2, *db2;
+  Buf *dWq, *dWk, *dWv, *dbq, *dbk, *dbv;
+  Buf *dWo, *dbo, *dW1, *dbf1, *dW2, *dbf2;
+  Buf h1, q, k, v, a, p, x2, h2;
+  Buf f1, act, f2, y;
+  size_t ws_bytes;
+  Buf ws;
+
+  explicit Bufs(const Case& c)
+      : dx(upload(c.x)),
+        dg1(upload(c.g1)), db1(upload(c.b1)),
+        dg2(upload(c.g2)), db2(upload(c.b2)),
+        dWq(upload(c.Wq)), dWk(upload(c.Wk)), dWv(upload(c.Wv)),
+        dbq(upload(c.bq)), dbk(upload(c.bk)), dbv(upload(c.bv)),
+        dWo(upload(c.Wo)), dbo(upload(c.bo)),
+        dW1(upload(c.W1)), dbf1(upload(c.bf1)),
+        dW2(upload(c.W2)), dbf2(upload(c.bf2)),
+        h1((size_t)c.seq * c.dim * sizeof(float)),
+        q((size_t)c.seq * c.dim * sizeof(float)),
+        k((size_t)c.seq * c.dim * sizeof(float)),
+        v((size_t)c.seq * c.dim * sizeof(float)),
+        a((size_t)c.seq * c.dim * sizeof(float)),
+        p((size_t)c.seq * c.dim * sizeof(float)),
+        x2((size_t)c.seq * c.dim * sizeof(float)),
+        h2((size_t)c.seq * c.dim * sizeof(float)),
+        f1((size_t)c.seq * c.ff * sizeof(float)),
+        act((size_t)c.seq * c.ff * sizeof(float)),
+        f2((size_t)c.seq * c.dim * sizeof(float)),
+        y((size_t)c.seq * c.dim * sizeof(float)),
+        ws_bytes(attention_ws(c)),
+        ws(ws_bytes) {}
+
+  ~Bufs() {
+    for (Buf* p : {dx, dg1, db1, dg2, db2, dWq, dWk, dWv, dbq, dbk, dbv,
+                   dWo, dbo, dW1, dbf1, dW2, dbf2})
+      delete p;
+  }
+  Bufs(const Bufs&) = delete;
+  Bufs& operator=(const Bufs&) = delete;
+};
+
+using StageFn = std::function<bool(const char*, const Buf&,
+                                   const std::vector<float>&)>;
+
+// The block, once. `stage` is called after each stage with the buffer that
+// holds its output; returning false stops the block. The same function runs
+// under capture and is what the graph replays.
+bool run_block(grxblasHandle_t bh, grxdnnHandle_t dh, const Case& c, Bufs& b,
+               const StageFn& stage) {
+  const int S = (int)c.seq, D = (int)c.dim, H = (int)c.heads, F = (int)c.ff;
+  const int Dh = D / H;
+  const float one = 1.0f, zero = 0.0f;
+  const size_t sd = (size_t)S * D * sizeof(float);
+
+  // --- 1. h1 = LayerNorm(x) ------------------------------------------------
+  grxdnnLayerNormForward(dh, S, D, b.dx->f(), D, b.dg1->f(), b.db1->f(), kEps,
+                         b.h1.f(), D);
+  if (!stage("h1", b.h1, c.h1)) return false;
+
+  // --- 2. Q, K, V ----------------------------------------------------------
+  //
+  // One batched GEMM per projection, batched over HEADS. Head h's weights are
+  // the column block starting at h*Dh, so strideA is Dh; h1 is shared by all
+  // heads, so strideB is 0 -- which grxblasSgemmStridedBatched documents as
+  // broadcasting one operand across the batch. The result lands as
+  // [H][S][Dh], which is exactly the layout attention wants.
+  struct Proj { Buf* w; Buf* bias; Buf* out; const std::vector<float>* want;
+                const char* name; };
+  const Proj projs[3] = {{b.dWq, b.dbq, &b.q, &c.q, "q"},
+                         {b.dWk, b.dbk, &b.k, &c.k, "k"},
+                         {b.dWv, b.dbv, &b.v, &c.v, "v"}};
+  for (const Proj& pr : projs) {
+    grxblasSgemmStridedBatched(bh, GRXBLAS_OP_N, GRXBLAS_OP_N,
+                               Dh, S, D, &one,
+                               pr.w->f(), D, (long long)Dh,
+                               b.h1.f(), D, 0,
+                               &zero, pr.out->f(), Dh, (long long)S * Dh, H);
+    // The bias is per head: head h wants bq[h*Dh .. (h+1)*Dh). One call per
+    // head rather than one fused epilogue -- a real implementation folds this
+    // into the GEMM, and that is a later increment with its own gate.
+    for (int hh = 0; hh < H; ++hh)
+      grxdnnAddBiasForward(dh, S, Dh, pr.out->f() + (size_t)hh * S * Dh, Dh,
+                           pr.bias->f() + (size_t)hh * Dh,
+                           pr.out->f() + (size_t)hh * S * Dh, Dh);
+    if (!stage(pr.name, *pr.out, *pr.want)) return false;
+  }
+
+  // --- 3. attention --------------------------------------------------------
+  grxdnnAttentionForward(dh, 1, H, S, Dh, b.q.f(), b.k.f(), b.v.f(),
+                         c.causal ? GRXDNN_ATTN_MASK_CAUSAL
+                                  : GRXDNN_ATTN_MASK_NONE,
+                         b.ws.p, b.ws_bytes, b.a.f());
+  if (!stage("a", b.a, c.a)) return false;
+
+  // --- 4. output projection ------------------------------------------------
+  //
+  // p = sum over heads of a_h @ Wo_h. Head h's slice of Wo is a ROW block, so
+  // it is at offset h*Dh*D with the same leading dimension, and the heads
+  // accumulate into one result with beta = 1 after the first. That is what
+  // replaces the permute back to [S, D].
+  for (int hh = 0; hh < H; ++hh) {
+    const float* beta = (hh == 0) ? &zero : &one;
+    grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, D, S, Dh, &one,
+                 b.dWo->f() + (size_t)hh * Dh * D, D,
+                 b.a.f() + (size_t)hh * S * Dh, Dh,
+                 beta, b.p.f(), D);
+  }
+  grxdnnAddBiasForward(dh, S, D, b.p.f(), D, b.dbo->f(), b.p.f(), D);
+  if (!stage("p", b.p, c.p)) return false;
+
+  // --- 5. residual ---------------------------------------------------------
+  //
+  // x2 = x + p, which is saxpy with alpha = 1. grxDNN needs no elementwise
+  // add of its own: grxBLAS already has one and it is already gated.
+  grxMemcpy(b.x2.p, b.p.p, sd, grxMemcpyDefault);
+  grxblasSaxpy(bh, S * D, &one, b.dx->f(), 1, b.x2.f(), 1);
+  if (!stage("x2", b.x2, c.x2)) return false;
+
+  // --- 6..10. the MLP half -------------------------------------------------
+  grxdnnLayerNormForward(dh, S, D, b.x2.f(), D, b.dg2->f(), b.db2->f(), kEps,
+                         b.h2.f(), D);
+  if (!stage("h2", b.h2, c.h2)) return false;
+
+  grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, F, S, D, &one,
+               b.dW1->f(), F, b.h2.f(), D, &zero, b.f1.f(), F);
+  grxdnnAddBiasForward(dh, S, F, b.f1.f(), F, b.dbf1->f(), b.f1.f(), F);
+  if (!stage("f1", b.f1, c.f1)) return false;
+
+  // TANH, not exact: block_ref.py uses approximate="tanh", which is what
+  // GPT-2's published weights expect. The two forms differ by ~5e-4, well
+  // above this gate's tolerance, so picking the wrong one fails here.
+  grxdnnGeluForward(dh, S, F, b.f1.f(), F, GRXDNN_GELU_TANH, b.act.f(), F);
+  if (!stage("act", b.act, c.act)) return false;
+
+  grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, D, S, F, &one,
+               b.dW2->f(), D, b.act.f(), F, &zero, b.f2.f(), D);
+  grxdnnAddBiasForward(dh, S, D, b.f2.f(), D, b.dbf2->f(), b.f2.f(), D);
+  if (!stage("f2", b.f2, c.f2)) return false;
+
+  grxMemcpy(b.y.p, b.f2.p, sd, grxMemcpyDefault);
+  grxblasSaxpy(bh, S * D, &one, b.x2.f(), 1, b.y.f(), 1);
+  if (!stage("y", b.y, c.y)) return false;
+
+  return true;
+}
+
+// Check every stage from the buffers as they stand. Used after replay, when
+// the block has already run and there is nothing left to issue.
+void check_all(const Case& c, Bufs& b, const StageFn& stage) {
+  if (!stage("h1", b.h1, c.h1)) return;
+  if (!stage("q", b.q, c.q)) return;
+  if (!stage("k", b.k, c.k)) return;
+  if (!stage("v", b.v, c.v)) return;
+  if (!stage("a", b.a, c.a)) return;
+  if (!stage("p", b.p, c.p)) return;
+  if (!stage("x2", b.x2, c.x2)) return;
+  if (!stage("h2", b.h2, c.h2)) return;
+  if (!stage("f1", b.f1, c.f1)) return;
+  if (!stage("act", b.act, c.act)) return;
+  if (!stage("f2", b.f2, c.f2)) return;
+  stage("y", b.y, c.y);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -190,8 +371,6 @@ int main(int argc, char** argv) {
     }
   }
 
-  const float one = 1.0f, zero = 0.0f;
-
   for (const Case& c : cases) {
     const int S = (int)c.seq, D = (int)c.dim, H = (int)c.heads, F = (int)c.ff;
     const int Dh = D / H;
@@ -215,10 +394,11 @@ int main(int argc, char** argv) {
     // magnitude below the smallest error any ablation produces.
     const double tol = 2e-7 * (double)(S + D + Dh + F);
 
+    Bufs b(c);
     bool alive = true;
     auto stage = [&](const char* name, const Buf& buf,
-                     const std::vector<float>& want) {
-      if (!alive) return;
+                     const std::vector<float>& want) -> bool {
+      if (!alive) return false;
       std::vector<float> got(want.size());
       grxMemcpy(got.data(), buf.p, want.size() * sizeof(float), grxMemcpyDefault);
       double worst = 0.0;
@@ -229,7 +409,7 @@ int main(int argc, char** argv) {
       }
       if (worst <= tol) {
         std::printf("  ok    %-4s worst |diff| %.3g\n", name, worst);
-        return;
+        return true;
       }
       std::printf("  FAIL  %-4s worst |diff| %.3g at [%zu] "
                   "(got %.9g, want %.9g)\n",
@@ -239,130 +419,56 @@ int main(int argc, char** argv) {
       // report nine more failures that all say the same thing.
       std::printf("        (stopping this case: later stages read this one)\n");
       alive = false;
+      return false;
     };
 
-    Buf *dx = upload(c.x), *dg1 = upload(c.g1), *db1 = upload(c.b1),
-        *dg2 = upload(c.g2), *db2 = upload(c.b2),
-        *dWq = upload(c.Wq), *dWk = upload(c.Wk), *dWv = upload(c.Wv),
-        *dbq = upload(c.bq), *dbk = upload(c.bk), *dbv = upload(c.bv),
-        *dWo = upload(c.Wo), *dbo = upload(c.bo),
-        *dW1 = upload(c.W1), *dbf1 = upload(c.bf1),
-        *dW2 = upload(c.W2), *dbf2 = upload(c.bf2);
+    const float one = 1.0f, zero = 0.0f;
+    // Resolve grxBLAS's one-time tensor-core shape query OUTSIDE capture. Its
+    // launch is suppressed under capture, and the host read that follows it
+    // then falls back to the reference sgemm. The result is overwritten by the
+    // replay; this call exists only to settle the kernel selection.
+    grxblasSgemmStridedBatched(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, Dh, S, D, &one,
+                               b.dWq->f(), D, (long long)Dh, b.h1.f(), D, 0,
+                               &zero, b.q.f(), Dh, (long long)S * Dh, H);
+    // The attention and output projections use the non-strided entry point,
+    // which loads its own context and asks the shape question again.
+    grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, D, S, Dh, &one,
+                 b.dWo->f(), D, b.a.f(), Dh, &zero, b.p.f(), D);
+    // grxDNN's attention owns a grxBLAS handle of its own, and that context
+    // asks the shape question on its first GEMM.
+    grxdnnAttentionForward(dh, 1, H, S, Dh, b.q.f(), b.k.f(), b.v.f(),
+                           c.causal ? GRXDNN_ATTN_MASK_CAUSAL
+                                    : GRXDNN_ATTN_MASK_NONE,
+                           b.ws.p, b.ws_bytes, b.a.f());
+    grxDeviceSynchronize();
 
-    const size_t sd = (size_t)S * D * sizeof(float);
-    const size_t sf = (size_t)S * F * sizeof(float);
-    Buf h1(sd), q(sd), k(sd), v(sd), a(sd), p(sd), x2(sd), h2(sd);
-    Buf f1(sf), act(sf), f2(sd), y(sd);
-
-    size_t ws_bytes = 0;
-    grxdnnAttentionWorkspaceSize(1, H, S, Dh, &ws_bytes);
-    Buf ws(ws_bytes);
-
-    // --- 1. h1 = LayerNorm(x) ------------------------------------------------
-    grxdnnLayerNormForward(dh, S, D, dx->f(), D, dg1->f(), db1->f(), kEps,
-                           h1.f(), D);
-    stage("h1", h1, c.h1);
-
-    // --- 2. Q, K, V ----------------------------------------------------------
-    //
-    // One batched GEMM per projection, batched over HEADS. Head h's weights are
-    // the column block starting at h*Dh, so strideA is Dh; h1 is shared by all
-    // heads, so strideB is 0 -- which grxblasSgemmStridedBatched documents as
-    // broadcasting one operand across the batch. The result lands as
-    // [H][S][Dh], which is exactly the layout attention wants.
-    struct Proj { Buf* w; Buf* b; Buf* out; const std::vector<float>* want;
-                  const char* name; };
-    const Proj projs[3] = {{dWq, dbq, &q, &c.q, "q"},
-                           {dWk, dbk, &k, &c.k, "k"},
-                           {dWv, dbv, &v, &c.v, "v"}};
-    for (const Proj& pr : projs) {
-      if (!alive) break;
-      grxblasSgemmStridedBatched(bh, GRXBLAS_OP_N, GRXBLAS_OP_N,
-                                 Dh, S, D, &one,
-                                 pr.w->f(), D, (long long)Dh,
-                                 h1.f(), D, 0,
-                                 &zero, pr.out->f(), Dh, (long long)S * Dh, H);
-      // The bias is per head: head h wants bq[h*Dh .. (h+1)*Dh). One call per
-      // head rather than one fused epilogue -- a real implementation folds this
-      // into the GEMM, and that is a later increment with its own gate.
-      for (int hh = 0; hh < H; ++hh)
-        grxdnnAddBiasForward(dh, S, Dh, pr.out->f() + (size_t)hh * S * Dh, Dh,
-                             pr.b->f() + (size_t)hh * Dh,
-                             pr.out->f() + (size_t)hh * S * Dh, Dh);
-      stage(pr.name, *pr.out, *pr.want);
-    }
-
-    // --- 3. attention --------------------------------------------------------
-    if (alive) {
-      grxdnnAttentionForward(dh, 1, H, S, Dh, q.f(), k.f(), v.f(),
-                             c.causal ? GRXDNN_ATTN_MASK_CAUSAL
-                                      : GRXDNN_ATTN_MASK_NONE,
-                             ws.p, ws_bytes, a.f());
-      stage("a", a, c.a);
-    }
-
-    // --- 4. output projection ------------------------------------------------
-    //
-    // p = sum over heads of a_h @ Wo_h. Head h's slice of Wo is a ROW block, so
-    // it is at offset h*Dh*D with the same leading dimension, and the heads
-    // accumulate into one result with beta = 1 after the first. That is what
-    // replaces the permute back to [S, D].
-    if (alive) {
-      for (int hh = 0; hh < H; ++hh) {
-        const float* beta = (hh == 0) ? &zero : &one;
-        grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, D, S, Dh, &one,
-                     dWo->f() + (size_t)hh * Dh * D, D,
-                     a.f() + (size_t)hh * S * Dh, Dh,
-                     beta, p.f(), D);
+    grxGraph_t graph = nullptr;
+    if (grxGraphBeginCapture(nullptr) != grxSuccess) {
+      std::printf("  FAIL  could not begin graph capture\n");
+      ++grxtest::failures();
+    } else {
+      // Capture executes nothing, so there is nothing to check until replay.
+      run_block(bh, dh, c, b,
+                [](const char*, const Buf&, const std::vector<float>&) {
+                  return true;
+                });
+      if (grxGraphEndCapture(&graph) != grxSuccess) {
+        std::printf("  FAIL  could not end graph capture\n");
+        ++grxtest::failures();
       }
-      grxdnnAddBiasForward(dh, S, D, p.f(), D, dbo->f(), p.f(), D);
-      stage("p", p, c.p);
     }
 
-    // --- 5. residual ---------------------------------------------------------
-    //
-    // x2 = x + p, which is saxpy with alpha = 1. grxDNN needs no elementwise
-    // add of its own: grxBLAS already has one and it is already gated.
-    if (alive) {
-      grxMemcpy(x2.p, p.p, sd, grxMemcpyDefault);
-      grxblasSaxpy(bh, S * D, &one, dx->f(), 1, x2.f(), 1);
-      stage("x2", x2, c.x2);
+    if (graph) {
+      std::printf("  graph: %zu ops\n", grxGraphOpCount(graph));
+      if (grxGraphLaunch(graph, nullptr) != grxSuccess) {
+        std::printf("  FAIL  graph replay\n");
+        ++grxtest::failures();
+      } else {
+        alive = true;
+        check_all(c, b, stage);
+      }
+      grxGraphDestroy(graph);
     }
-
-    // --- 6..10. the MLP half -------------------------------------------------
-    if (alive) {
-      grxdnnLayerNormForward(dh, S, D, x2.f(), D, dg2->f(), db2->f(), kEps,
-                             h2.f(), D);
-      stage("h2", h2, c.h2);
-    }
-    if (alive) {
-      grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, F, S, D, &one,
-                   dW1->f(), F, h2.f(), D, &zero, f1.f(), F);
-      grxdnnAddBiasForward(dh, S, F, f1.f(), F, dbf1->f(), f1.f(), F);
-      stage("f1", f1, c.f1);
-    }
-    if (alive) {
-      // TANH, not exact: block_ref.py uses approximate="tanh", which is what
-      // GPT-2's published weights expect. The two forms differ by ~5e-4, well
-      // above this gate's tolerance, so picking the wrong one fails here.
-      grxdnnGeluForward(dh, S, F, f1.f(), F, GRXDNN_GELU_TANH, act.f(), F);
-      stage("act", act, c.act);
-    }
-    if (alive) {
-      grxblasSgemm(bh, GRXBLAS_OP_N, GRXBLAS_OP_N, D, S, F, &one,
-                   dW2->f(), D, act.f(), F, &zero, f2.f(), D);
-      grxdnnAddBiasForward(dh, S, D, f2.f(), D, dbf2->f(), f2.f(), D);
-      stage("f2", f2, c.f2);
-    }
-    if (alive) {
-      grxMemcpy(y.p, f2.p, sd, grxMemcpyDefault);
-      grxblasSaxpy(bh, S * D, &one, x2.f(), 1, y.f(), 1);
-      stage("y", y, c.y);
-    }
-
-    for (Buf* b : {dx, dg1, db1, dg2, db2, dWq, dWk, dWv, dbq, dbk, dbv,
-                   dWo, dbo, dW1, dbf1, dW2, dbf2})
-      delete b;
   }
 
   grxdnnDestroy(dh);

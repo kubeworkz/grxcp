@@ -131,6 +131,12 @@ grxError_t launch_common(const KernelBinding& k, const dim3_t& grid,
                          const dim3_t& block, const dim3_t& cluster,
                          size_t shared, const void* args_blob,
                          size_t args_size, int device, grxStream_t stream) {
+  // Capture records the launch and executes nothing; replay calls this path
+  // again with capture inactive.
+  if (graph_record_launch(k, grid, block, cluster, shared, args_blob, args_size,
+                          device, stream))
+    return grxSuccess;
+
   Device* d = nullptr;
   grxError_t e = acquire_device(device, &d);
   if (e != grxSuccess) return e;
@@ -206,6 +212,14 @@ grxError_t launch_common(const KernelBinding& k, const dim3_t& grid,
 }
 
 }  // namespace
+
+grxError_t replay_launch(const KernelBinding& k, const dim3_t& grid,
+                         const dim3_t& block, const dim3_t& cluster,
+                         size_t shared, const void* args_blob, size_t args_size,
+                         int device, grxStream_t stream) {
+  return launch_common(k, grid, block, cluster, shared, args_blob, args_size,
+                       device, stream);
+}
 
 // Is a cooperative launch legal on this device?
 //

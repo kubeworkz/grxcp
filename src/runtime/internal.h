@@ -229,6 +229,29 @@ int resident_blocks_per_sm(const grxDeviceProp_t& prop, int block_size,
                            size_t smem_per_block);
 
 // ---------------------------------------------------------------------------
+// Graph capture/replay (src/runtime/graph.cpp)
+// ---------------------------------------------------------------------------
+// Record a launch into the active capture, if any. Returns true when the launch
+// was recorded and must not execute; false when no capture is active.
+bool graph_record_launch(const KernelBinding& k, const dim3_t& grid,
+                         const dim3_t& block, const dim3_t& cluster,
+                         size_t shared, const void* args_blob, size_t args_size,
+                         int device, grxStream_t stream);
+
+// Record a device-to-device copy into the active capture, if any. Returns true
+// when the copy was recorded and must not execute. Host copies return false and
+// still run: their source or destination may not outlive the capture, and they
+// are not part of the block.
+bool graph_record_copy(void* dst, const void* src, size_t count,
+                       grxMemcpyKind kind);
+
+// Replay one recorded launch through the normal launch path.
+grxError_t replay_launch(const KernelBinding& k, const dim3_t& grid,
+                         const dim3_t& block, const dim3_t& cluster,
+                         size_t shared, const void* args_blob, size_t args_size,
+                         int device, grxStream_t stream);
+
+// ---------------------------------------------------------------------------
 // grx-sanitize (src/runtime/sanitize.cpp)
 // ---------------------------------------------------------------------------
 //

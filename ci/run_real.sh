@@ -674,7 +674,8 @@ echo "==> PHASE 6 EXIT GATE: a transformer block, end to end, against PyTorch"
 # Stage by stage, stopping at the first disagreement, so a failure names the op
 # rather than reporting that a ten-stage block is wrong somewhere.
 if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
-  $CXX $CXXFLAGS -I"$ROOT/tests/unit" -c "$ROOT/tests/libs/test_grxdnn_block.cpp" \
+  $CXX $CXXFLAGS -I"$ROOT/tests/unit" -I"$ROOT/src/runtime" \
+    -c "$ROOT/tests/libs/test_grxdnn_block.cpp" \
     -o "$BUILD/test_grxdnn_block.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/grxdnn.o" \
     "$BUILD/test_grxdnn_block.o" $LIBS -o "$BUILD/test_grxdnn_block"
@@ -726,7 +727,7 @@ echo "==> BLOCK CYCLES: where a transformer block's cycles actually go"
 # and never reached finish(), so the instrumentation recorded nothing and said
 # nothing. grx::cycle_probe now finishes itself in its destructor.
 if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
-  $CXX $CXXFLAGS -c "$ROOT/tests/bench/block_cycles.cpp" \
+  $CXX $CXXFLAGS -I"$ROOT/src/runtime" -c "$ROOT/tests/bench/block_cycles.cpp" \
     -o "$BUILD/block_cycles.o"
   $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/grxdnn.o" \
     "$BUILD/block_cycles.o" $LIBS -o "$BUILD/block_cycles"

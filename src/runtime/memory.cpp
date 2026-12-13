@@ -828,6 +828,7 @@ grxError_t grxHostUnregister(void* ptr) {
 
 grxError_t grxMemcpy(void* dst, const void* src, size_t count,
                      grxMemcpyKind kind) {
+  if (grxcp::graph_record_copy(dst, src, count, kind)) return grxSuccess;
   grxError_t e = grxcp::enqueue_copy(dst, src, count, kind, nullptr,
                                      /*blocking=*/true);
   return (e == grxSuccess) ? e : grxcp::set_error(e);
@@ -835,6 +836,7 @@ grxError_t grxMemcpy(void* dst, const void* src, size_t count,
 
 grxError_t grxMemcpyAsync(void* dst, const void* src, size_t count,
                           grxMemcpyKind kind, grxStream_t stream) {
+  if (grxcp::graph_record_copy(dst, src, count, kind)) return grxSuccess;
   grxError_t e = grxcp::enqueue_copy(dst, src, count, kind, stream,
                                      /*blocking=*/false);
   return (e == grxSuccess) ? e : grxcp::set_error(e);

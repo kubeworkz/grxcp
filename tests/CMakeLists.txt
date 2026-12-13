@@ -126,6 +126,11 @@ foreach(src ${LIB_TEST_SRC})
         ${CMAKE_CURRENT_SOURCE_DIR}/unit
         ${CMAKE_CURRENT_SOURCE_DIR}/common
         ${CMAKE_SOURCE_DIR}/third_party/grx930)
+    # The block gate drives the internal graph recorder, whose header is not
+    # installed and deliberately not on grxrt's public interface.
+    if(name STREQUAL "test_grxdnn_block")
+      target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/src/runtime)
+    endif()
     target_link_libraries(${name} PRIVATE ${_libs} grxrt)
     if(GRXCP_ENABLE_PTA AND _src_text MATCHES "pta_twin_adapter\\.h")
       target_link_libraries(${name} PRIVATE pta_chiplet_twin)
