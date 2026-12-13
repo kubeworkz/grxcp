@@ -10,9 +10,9 @@
 //
 // Architecture section 10 rule 5 bans emulating a hardware feature behind an
 // API that implies hardware, with one sanctioned exception: an emulation that
-// is REPORTED THROUGH A DEVICE PROPERTY, the way the warp-shuffle fallback is
-// reported through grxDeviceProp_t.warpShuffleIsEmulated. This is built to that
-// exception and no further:
+// is REPORTED THROUGH A DEVICE PROPERTY, as the host-clock event timing is
+// reported through grxDeviceProp_t.eventTimingIsDeviceSide. This is built to
+// that exception and no further:
 //
 //     grxDeviceProp_t.textureIsEmulated == 1
 //
