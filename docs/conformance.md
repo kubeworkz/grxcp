@@ -12,15 +12,15 @@ The denominator is a curated surface, not the whole CUDA API — see the note at
 |---|---|---|---|---|---|
 | device | 12 | 5 | 3 | 2 | 2 |
 | error | 4 | 4 | 0 | 0 | 0 |
-| event | 7 | 4 | 3 | 0 | 0 |
+| event | 7 | 0 | 7 | 0 | 0 |
 | graph | 3 | 0 | 0 | 0 | 3 |
 | interop | 1 | 0 | 0 | 0 | 1 |
 | ipc | 2 | 0 | 0 | 0 | 2 |
 | launch | 9 | 0 | 6 | 0 | 3 |
 | memory | 24 | 4 | 13 | 2 | 5 |
-| module | 6 | 4 | 1 | 0 | 1 |
+| module | 6 | 0 | 5 | 0 | 1 |
 | profiler | 2 | 0 | 0 | 0 | 2 |
-| stream | 10 | 4 | 3 | 0 | 3 |
+| stream | 10 | 0 | 7 | 0 | 3 |
 | texture | 3 | 0 | 3 | 0 | 0 |
 
 ## Partial: works, with a caveat
@@ -43,18 +43,30 @@ The denominator is a curated surface, not the whole CUDA API — see the note at
 | `cudaMemcpyToSymbol` | `grxMemcpyToSymbol` | grxcc registers device symbols from the ELF; a write after the module is loaded reloads it (cuda_mapping.md 7.23) |
 | `cudaMemcpyFromSymbol` | `grxMemcpyFromSymbol` | __constant__ only: the driver gives the host no view of a loaded module, so a __device__ symbol a kernel wrote cannot be read back and is refused |
 | `cudaGetSymbolAddress` | `grxGetSymbolAddress` | returns the link address, which is where the loader puts it; grxMemcpy will not accept it, because the allocation map does not own it |
-| `cudaStreamCreate` | `grxStreamCreate` | ordering is correct; streams do not yet run concurrently because the command processor defaults to one queue |
+| `cudaStreamCreate` | `grxStreamCreate` | ordering is correct; streams do not yet run concurrently because the command processor defaults to one queue; refused on the NPU and PTA, which have no streams |
 | `cudaStreamCreateWithFlags` | `grxStreamCreateWithFlags` | see cudaStreamCreate |
 | `cudaStreamCreateWithPriority` | `grxStreamCreateWithPriority` | priority reaches the queue but has no effect until multi-queue arbitration is wired |
+| `cudaStreamDestroy` | `grxStreamDestroy` | see cudaStreamCreate: streams are not available on the NPU or PTA |
+| `cudaStreamSynchronize` | `grxStreamSynchronize` | see cudaStreamCreate: streams are not available on the NPU or PTA |
+| `cudaStreamQuery` | `grxStreamQuery` | see cudaStreamCreate: streams are not available on the NPU or PTA |
+| `cudaStreamWaitEvent` | `grxStreamWaitEvent` | see cudaStreamCreate and cudaEventCreate: streams and events are not available on the NPU or PTA |
 | `cudaEventCreate` | `grxEventCreate` | refused on devices without an event capability (the NPU and PTA) |
 | `cudaEventCreateWithFlags` | `grxEventCreateWithFlags` | see cudaEventCreate |
-| `cudaEventElapsedTime` | `grxEventElapsedTime` | brackets execution with the driver's host-clock timestamps, not device ones -- on a simulator that measures the simulator; reported by eventTimingIsDeviceSide |
+| `cudaEventDestroy` | `grxEventDestroy` | see cudaEventCreate: events are not available on the NPU or PTA |
+| `cudaEventRecord` | `grxEventRecord` | see cudaEventCreate: events are not available on the NPU or PTA |
+| `cudaEventSynchronize` | `grxEventSynchronize` | see cudaEventCreate: events are not available on the NPU or PTA |
+| `cudaEventQuery` | `grxEventQuery` | see cudaEventCreate: events are not available on the NPU or PTA |
+| `cudaEventElapsedTime` | `grxEventElapsedTime` | events are not available on the NPU or PTA; brackets execution with the driver's host-clock timestamps, not device ones -- on a simulator that measures the simulator; reported by eventTimingIsDeviceSide |
 | `cudaLaunchKernel` | `grxLaunchKernel` | requires a registered parameter layout; a stub without one is refused rather than packed by guesswork |
 | `cudaLaunchCooperativeKernel` | `grxLaunchCooperativeKernel` | the grid must cover every core; the barrier is cluster-scoped, so this_grid().sync() is unavailable on a multi-cluster device (cuda_mapping.md 7.17) |
 | `cudaLaunchKernelExC` | `grxLaunchKernelEx` | cluster dimension and cooperative attributes are honoured; the priority attribute is ignored because priority is set at stream creation; the shared-memory carve-out attribute is refused because the hardware register does not exist |
 | `cudaFuncGetAttributes` | `grxFuncGetAttributes` | numRegs is measured by grxcc from the device ELF; -1 when it cannot measure the call graph, and it does not bound occupancy |
 | `cudaOccupancyMaxActiveBlocksPerMultiprocessor` | `grxOccupancyMaxActiveBlocksPerMultiprocessor` | computed from the CTA dispatcher's warp, slot and shared-memory bounds; there is no register bound because the dispatcher does not gate admission on registers |
 | `cudaOccupancyMaxPotentialBlockSize` | `grxOccupancyMaxPotentialBlockSize` | see cudaOccupancyMaxActiveBlocksPerMultiprocessor |
+| `cuModuleLoad` | `grxModuleLoad` | refused on devices without GRX_CAP_KERNEL_LAUNCH (the NPU and PTA) |
+| `cuModuleLoadData` | `grxModuleLoadData` | see cuModuleLoad |
+| `cuModuleUnload` | `grxModuleUnload` | see cuModuleLoad |
+| `cuModuleGetFunction` | `grxModuleGetFunction` | see cuModuleLoad |
 | `cuLaunchKernel` | `grxLaunchFunction` | takes one packed argument blob rather than CUDA's void** plus extra array |
 | `cudaCreateTextureObject` | `grxCreateTextureObject` | SOFTWARE sampling: the TEX units are driven by the graphics path and unreachable from compute, so the calling warp addresses and filters. Reported by grxDeviceProp_t.textureIsEmulated. float and float4 only; filter weights are full-precision where NVIDIA quantizes to 8 bits |
 | `cudaDestroyTextureObject` | `grxDestroyTextureObject` | see cudaCreateTextureObject |

@@ -78,13 +78,13 @@ GRX_CUDA_API(cudaGetSymbolAddress,     grxGetSymbolAddress,     PARTIAL,     "me
 GRX_CUDA_API(cudaGetSymbolSize,        grxGetSymbolSize,        MAPPED,      "memory", "")
 
 // --- streams ---------------------------------------------------------------
-GRX_CUDA_API(cudaStreamCreate,           grxStreamCreate,           PARTIAL, "stream", "ordering is correct; streams do not yet run concurrently because the command processor defaults to one queue")
+GRX_CUDA_API(cudaStreamCreate,           grxStreamCreate,           PARTIAL, "stream", "ordering is correct; streams do not yet run concurrently because the command processor defaults to one queue; refused on the NPU and PTA, which have no streams")
 GRX_CUDA_API(cudaStreamCreateWithFlags,  grxStreamCreateWithFlags,  PARTIAL, "stream", "see cudaStreamCreate")
 GRX_CUDA_API(cudaStreamCreateWithPriority, grxStreamCreateWithPriority, PARTIAL, "stream", "priority reaches the queue but has no effect until multi-queue arbitration is wired")
-GRX_CUDA_API(cudaStreamDestroy,          grxStreamDestroy,          MAPPED,  "stream", "")
-GRX_CUDA_API(cudaStreamSynchronize,      grxStreamSynchronize,      MAPPED,  "stream", "")
-GRX_CUDA_API(cudaStreamQuery,            grxStreamQuery,            MAPPED,  "stream", "")
-GRX_CUDA_API(cudaStreamWaitEvent,        grxStreamWaitEvent,        MAPPED,  "stream", "")
+GRX_CUDA_API(cudaStreamDestroy,          grxStreamDestroy,          PARTIAL, "stream", "see cudaStreamCreate: streams are not available on the NPU or PTA")
+GRX_CUDA_API(cudaStreamSynchronize,      grxStreamSynchronize,      PARTIAL, "stream", "see cudaStreamCreate: streams are not available on the NPU or PTA")
+GRX_CUDA_API(cudaStreamQuery,            grxStreamQuery,            PARTIAL, "stream", "see cudaStreamCreate: streams are not available on the NPU or PTA")
+GRX_CUDA_API(cudaStreamWaitEvent,        grxStreamWaitEvent,        PARTIAL, "stream", "see cudaStreamCreate and cudaEventCreate: streams and events are not available on the NPU or PTA")
 GRX_CUDA_API(cudaStreamAddCallback,      ,                          ABSENT,  "stream", "host callbacks need a driver-side completion thread the runtime does not run")
 GRX_CUDA_API(cudaStreamBeginCapture,     ,                          ABSENT,  "stream", "graph capture belongs with CUDA graphs")
 GRX_CUDA_API(cudaStreamEndCapture,       ,                          ABSENT,  "stream", "see cudaStreamBeginCapture")
@@ -92,11 +92,11 @@ GRX_CUDA_API(cudaStreamEndCapture,       ,                          ABSENT,  "st
 // --- events ----------------------------------------------------------------
 GRX_CUDA_API(cudaEventCreate,          grxEventCreate,          PARTIAL,     "event", "refused on devices without an event capability (the NPU and PTA)")
 GRX_CUDA_API(cudaEventCreateWithFlags, grxEventCreateWithFlags, PARTIAL,     "event", "see cudaEventCreate")
-GRX_CUDA_API(cudaEventDestroy,         grxEventDestroy,         MAPPED,      "event", "")
-GRX_CUDA_API(cudaEventRecord,          grxEventRecord,          MAPPED,      "event", "")
-GRX_CUDA_API(cudaEventSynchronize,     grxEventSynchronize,     MAPPED,      "event", "")
-GRX_CUDA_API(cudaEventQuery,           grxEventQuery,           MAPPED,      "event", "")
-GRX_CUDA_API(cudaEventElapsedTime,     grxEventElapsedTime,     PARTIAL,     "event", "brackets execution with the driver's host-clock timestamps, not device ones -- on a simulator that measures the simulator; reported by eventTimingIsDeviceSide")
+GRX_CUDA_API(cudaEventDestroy,         grxEventDestroy,         PARTIAL,     "event", "see cudaEventCreate: events are not available on the NPU or PTA")
+GRX_CUDA_API(cudaEventRecord,          grxEventRecord,          PARTIAL,     "event", "see cudaEventCreate: events are not available on the NPU or PTA")
+GRX_CUDA_API(cudaEventSynchronize,     grxEventSynchronize,     PARTIAL,     "event", "see cudaEventCreate: events are not available on the NPU or PTA")
+GRX_CUDA_API(cudaEventQuery,           grxEventQuery,           PARTIAL,     "event", "see cudaEventCreate: events are not available on the NPU or PTA")
+GRX_CUDA_API(cudaEventElapsedTime,     grxEventElapsedTime,     PARTIAL,     "event", "events are not available on the NPU or PTA; brackets execution with the driver's host-clock timestamps, not device ones -- on a simulator that measures the simulator; reported by eventTimingIsDeviceSide")
 
 // --- launch and occupancy --------------------------------------------------
 GRX_CUDA_API(cudaLaunchKernel,            grxLaunchKernel,            PARTIAL, "launch", "requires a registered parameter layout; a stub without one is refused rather than packed by guesswork")
@@ -110,10 +110,10 @@ GRX_CUDA_API(cudaOccupancyMaxPotentialBlockSize, grxOccupancyMaxPotentialBlockSi
 GRX_CUDA_API(cudaLaunchHostFunc,          ,                           ABSENT,  "launch", "see cudaStreamAddCallback")
 
 // --- modules (driver API, commonly reached for by language runtimes) -------
-GRX_CUDA_API(cuModuleLoad,             grxModuleLoad,           MAPPED,      "module", "")
-GRX_CUDA_API(cuModuleLoadData,         grxModuleLoadData,       MAPPED,      "module", "")
-GRX_CUDA_API(cuModuleUnload,           grxModuleUnload,         MAPPED,      "module", "")
-GRX_CUDA_API(cuModuleGetFunction,      grxModuleGetFunction,    MAPPED,      "module", "")
+GRX_CUDA_API(cuModuleLoad,             grxModuleLoad,           PARTIAL,     "module", "refused on devices without GRX_CAP_KERNEL_LAUNCH (the NPU and PTA)")
+GRX_CUDA_API(cuModuleLoadData,         grxModuleLoadData,       PARTIAL,     "module", "see cuModuleLoad")
+GRX_CUDA_API(cuModuleUnload,           grxModuleUnload,         PARTIAL,     "module", "see cuModuleLoad")
+GRX_CUDA_API(cuModuleGetFunction,      grxModuleGetFunction,    PARTIAL,     "module", "see cuModuleLoad")
 GRX_CUDA_API(cuLaunchKernel,           grxLaunchFunction,       PARTIAL,     "module", "takes one packed argument blob rather than CUDA's void** plus extra array")
 GRX_CUDA_API(cuModuleGetGlobal,        ,                        ABSENT,      "module", "the symbol path is keyed on a host stand-in grxcc registers, not on a module handle and a name")
 
