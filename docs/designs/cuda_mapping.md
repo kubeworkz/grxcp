@@ -1417,7 +1417,7 @@ kernel goes quiet again, in a way no correctness gate catches. The fix belongs
 in the divergence pass, which should fail closed and loudly rather than emit a
 kernel with no reconvergence.
 
-### 7.28 The NPU device is enumerable but not usable: there is no NPU memory path — **OURS, CLOSED**
+### 7.28 The NPU memory path is closed for allocation and copy — **OURS, CLOSED**
 
 Found by trying to wire the GRX930 team's register model in, which is the first
 thing that ever asked what an NPU device would do after it was enumerated.
@@ -1530,7 +1530,8 @@ A device reset frees the window rather than taking it away —
 this device is gone" means something different for a fixed window than for a
 driver buffer. `grxMallocPhysical` uses the same window (there is one address
 space and `VX_MEM_PHYS` has no meaning without an MMU); `grxMallocHost` is
-refused by name, since pinning is a driver mapping and there is no driver.
+refused by name, since pinning is a driver mapping and there is no driver. In
+the CUDA surface, that is `cudaMallocHost`.
 
 Measured through the seam: first allocation at offset 256, three live
 allocations non-overlapping and 4-byte aligned inside the window, a request for
@@ -1558,6 +1559,9 @@ caller reading whatever was in the buffer.
 With that, `tests/libs/test_grxblas_npu.cpp` executes for the first time. It
 found two bugs in the NPU path (7.32) and two in itself (7.33) in the first
 minute, which is the return on making an unreachable path reachable.
+
+The allocator and copy path are closed. The free-memory figure and the fill
+path are not; see 7.46 and 7.47.
 
 ### 7.29 Truncating a host pointer into a 32-bit base register fails silently, and not always out of range — **OURS, sharp edge**
 
@@ -2483,6 +2487,56 @@ keeping the refusal; no work item.
 - **Blocks:** the CUDA module surface on the NPU and PTA, by design.
 - **Owner:** GRXCP backend layer; the NPU and PTA teams own the capability
   sets.
+
+### 7.45 The PTA has no memory of its own — **OURS, closed: the refusal is correct**
+
+The PTA is a GEMM chiplet fed from its parent GPU's memory. It has no DDR and
+no allocator, so `grxMalloc` refuses it by name rather than sending a null
+handle to `vx_buffer_create`. `grxMemGetInfo` answers zero free of zero total,
+which is the true answer for a device with no memory. `grxMemcpyAsync` and
+`grxMemset` have no PTA device extent to act on, and `grxMallocHost` refuses
+because the chiplet has no driver handle. The table marks `cudaMalloc`,
+`cudaMemGetInfo`, `cudaMemcpyAsync`, `cudaMemset` and `cudaMallocHost` PARTIAL
+on the PTA.
+
+This is not a missing feature to build. An allocator on the chiplet would
+fabricate a capability, and the GEMM already takes its parent's pointers
+(`grxDeviceProp_t.parentDevice`). The entry is closed by keeping the refusals;
+no work item.
+
+- **Blocks:** the CUDA memory surface on the PTA, by design.
+- **Owner:** GRXCP backend layer; the PTA team owns the chiplet's memory model.
+
+### 7.46 The NPU reports its total DDR as free — **OURS, open**
+
+`grxMemGetInfo` has no NPU memory-info call. The NPU's DDR is the SoC's DDR,
+shared with the CPU, and the backend has no register that says how much of it
+is free. It reports `totalGlobalMem` as free, which is true only when nothing
+else has allocated. The table marks `cudaMemGetInfo` PARTIAL.
+
+- **Blocks:** a program that sizes work from free memory; it can over-commit
+  the shared DDR.
+- **Fix:** add a query from the c930 or SoC side, or document the figure as an
+  upper bound.
+- **Owner:** GRXCP backend layer; the c930 NPU team supplies the query.
+
+### 7.47 The NPU has no fill path — **OURS, open**
+
+`grxMemsetAsync` has no NPU branch. It looks up the device pointer, then
+resolves a stream, and the NPU has no `vx_queue_h`, so it fails. `grxMemset`
+calls it and fails the same way. The table marks `cudaMemset` and
+`cudaMemsetAsync` PARTIAL.
+
+`grxMemcpyAsync` is different: `enqueue_copy` has an NPU branch that copies
+synchronously through the NPU's DDR hooks, and refuses when no hooks are
+attached. That path is recorded in 7.28; the table marks `cudaMemcpyAsync`
+PARTIAL for it.
+
+- **Blocks:** fill on the NPU, and any code that uses `cudaMemset` to clear a
+  buffer before a GEMM.
+- **Fix:** add an NPU fill through the DDR hooks, or route it through the
+  NPU's doorbell when a queue exists. The copy path already shows the shape.
+- **Owner:** GRXCP backend layer; the c930 NPU team supplies the DDR path.
 
 ## 8. Where GRX-G100 is *ahead* of the reference
 
