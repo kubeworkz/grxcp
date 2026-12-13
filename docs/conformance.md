@@ -16,7 +16,7 @@ The denominator is a curated surface, not the whole CUDA API — see the note at
 | graph | 3 | 0 | 0 | 0 | 3 |
 | interop | 1 | 0 | 0 | 0 | 1 |
 | ipc | 2 | 0 | 0 | 0 | 2 |
-| launch | 9 | 1 | 5 | 0 | 3 |
+| launch | 9 | 0 | 6 | 0 | 3 |
 | memory | 24 | 9 | 8 | 2 | 5 |
 | module | 6 | 4 | 1 | 0 | 1 |
 | profiler | 2 | 0 | 0 | 0 | 2 |
@@ -42,7 +42,8 @@ The denominator is a curated surface, not the whole CUDA API — see the note at
 | `cudaStreamCreateWithPriority` | `grxStreamCreateWithPriority` | priority reaches the queue but has no effect until multi-queue arbitration is wired |
 | `cudaEventElapsedTime` | `grxEventElapsedTime` | brackets execution with the driver's host-clock timestamps, not device ones -- on a simulator that measures the simulator; reported by eventTimingIsDeviceSide |
 | `cudaLaunchKernel` | `grxLaunchKernel` | requires a registered parameter layout; a stub without one is refused rather than packed by guesswork |
-| `cudaLaunchKernelExC` | `grxLaunchKernelEx` | cluster dimension, cooperative and priority attributes are honoured; the shared-memory carve-out attribute is refused because the hardware register does not exist |
+| `cudaLaunchCooperativeKernel` | `grxLaunchCooperativeKernel` | the grid must cover every core; the barrier is cluster-scoped, so this_grid().sync() is unavailable on a multi-cluster device (cuda_mapping.md 7.17) |
+| `cudaLaunchKernelExC` | `grxLaunchKernelEx` | cluster dimension and cooperative attributes are honoured; the priority attribute is ignored because priority is set at stream creation; the shared-memory carve-out attribute is refused because the hardware register does not exist |
 | `cudaFuncGetAttributes` | `grxFuncGetAttributes` | numRegs is measured by grxcc from the device ELF; -1 when it cannot measure the call graph, and it does not bound occupancy |
 | `cudaOccupancyMaxActiveBlocksPerMultiprocessor` | `grxOccupancyMaxActiveBlocksPerMultiprocessor` | computed from the CTA dispatcher's warp, slot and shared-memory bounds; there is no register bound because the dispatcher does not gate admission on registers |
 | `cudaOccupancyMaxPotentialBlockSize` | `grxOccupancyMaxPotentialBlockSize` | see cudaOccupancyMaxActiveBlocksPerMultiprocessor |

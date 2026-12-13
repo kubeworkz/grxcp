@@ -100,8 +100,8 @@ GRX_CUDA_API(cudaEventElapsedTime,     grxEventElapsedTime,     PARTIAL,     "ev
 
 // --- launch and occupancy --------------------------------------------------
 GRX_CUDA_API(cudaLaunchKernel,            grxLaunchKernel,            PARTIAL, "launch", "requires a registered parameter layout; a stub without one is refused rather than packed by guesswork")
-GRX_CUDA_API(cudaLaunchCooperativeKernel, grxLaunchCooperativeKernel, MAPPED,  "launch", "")
-GRX_CUDA_API(cudaLaunchKernelExC,         grxLaunchKernelEx,          PARTIAL, "launch", "cluster dimension, cooperative and priority attributes are honoured; the shared-memory carve-out attribute is refused because the hardware register does not exist")
+GRX_CUDA_API(cudaLaunchCooperativeKernel, grxLaunchCooperativeKernel, PARTIAL, "launch", "the grid must cover every core; the barrier is cluster-scoped, so this_grid().sync() is unavailable on a multi-cluster device (cuda_mapping.md 7.17)")
+GRX_CUDA_API(cudaLaunchKernelExC,         grxLaunchKernelEx,          PARTIAL, "launch", "cluster dimension and cooperative attributes are honoured; the priority attribute is ignored because priority is set at stream creation; the shared-memory carve-out attribute is refused because the hardware register does not exist")
 GRX_CUDA_API(cudaFuncGetAttributes,       grxFuncGetAttributes,       PARTIAL, "launch", "numRegs is measured by grxcc from the device ELF; -1 when it cannot measure the call graph, and it does not bound occupancy")
 GRX_CUDA_API(cudaFuncSetAttribute,        ,                           ABSENT,  "launch", "the attributes worth setting need the unified L1/shared carve-out register")
 GRX_CUDA_API(cudaFuncSetCacheConfig,      ,                           ABSENT,  "launch", "see cudaFuncSetAttribute")
