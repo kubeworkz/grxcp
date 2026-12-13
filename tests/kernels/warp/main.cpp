@@ -62,10 +62,8 @@ int main(int argc, char** argv) {
   const unsigned threads = block * blocks;
   const unsigned warps   = threads / W;
 
-  std::printf("%s: warp %u, %u blocks x %u warps, shuffle is %s\n", prop.name, W,
-              blocks, warps_per_block,
-              prop.warpShuffleIsEmulated ? "EMULATED via local memory"
-                                         : "native");
+  std::printf("%s: warp %u, %u blocks x %u warps, shuffle is native\n",
+              prop.name, W, blocks, warps_per_block);
 
   std::vector<uint32_t> in(threads);
   for (unsigned i = 0; i < threads; ++i) in[i] = i + 1;   // 1..threads

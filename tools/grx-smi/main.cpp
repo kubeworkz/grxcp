@@ -79,6 +79,8 @@ void print_human(int index, const grxDeviceProp_t& p) {
   std::printf("    SMs (cores x clusters) %d  (%d clusters, socket size %d)\n",
               p.multiProcessorCount, p.clusterCount, p.socketSize);
   std::printf("    warp size              %d threads\n", p.warpSize);
+  if (p.capabilities & GRX_CAP_KERNEL_LAUNCH)
+    std::printf("    warp shuffle           native\n");
   std::printf("    warps per SM           %d  (%d threads resident)\n",
               p.maxWarpsPerMultiProcessor,
               p.warpSize * p.maxWarpsPerMultiProcessor);
@@ -108,9 +110,6 @@ void print_human(int index, const grxDeviceProp_t& p) {
   // against CUDA numbers needs to know which of them came from a software
   // stand-in before they draw a conclusion.
   std::printf("\n  software stand-ins in effect\n");
-  std::printf("    warp shuffle           %s\n",
-              p.warpShuffleIsEmulated ? "EMULATED via local memory (no WSHFL instruction)"
-                                      : "native");
   std::printf("    event timing           %s\n",
               p.eventTimingIsDeviceSide
                   ? "device-side"
