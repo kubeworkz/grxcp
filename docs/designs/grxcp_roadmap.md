@@ -156,9 +156,10 @@ and `tests/kernels/vecadd/` runs it: a kernel written against GRXCP's own
 `grx_device.h`, compiled by the real VOLT clang, loaded with `grxModuleLoad`,
 launched with `grxLaunchFunction`, arithmetic checked on the host.
 
-What remains genuinely unproven is **stream concurrency**. The command
-processor runs a single queue, so no test anywhere can fail because of a race
-between streams. That is phase 5, and it is blocked upstream.
+**Stream concurrency is measured as serialized, not unproven.**
+`tests/repro/stream_overlap/` found independent streams serialized on simx,
+with no ordering between them; the command processor runs a single queue.
+Real concurrency is phase 5, and it is blocked upstream.
 
 ---
 
