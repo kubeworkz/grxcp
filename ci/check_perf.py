@@ -141,6 +141,22 @@ def block_totals(doc):
     return rows
 
 
+def block_preamble(doc):
+    """Per shape: summed launch preamble, for the shapes that record it.
+
+    A baseline written before the bench stored preamble has no such field, and
+    is left out rather than reported as zero: a block total that silently
+    equals its span total is the number this column exists to stop.
+    """
+    rows = {}
+    for sh in doc["shapes"]:
+        if all("preamble" in st for st in sh["stages"]):
+            rows[sh["seq"]] = sum(
+                st["preamble"] for st in sh["stages"] if st["valid"]
+            )
+    return rows
+
+
 def compare(name, measured, baseline):
     """Returns (verdict, lines).
 
@@ -259,10 +275,16 @@ def derived_report(docs):
         out.append("  block_cycles, derived:")
         rows = {s: (t, a) for s, t, a in block_totals(rb)}
         nrows = {s: (t, a) for s, t, a in block_totals(naive)} if naive else {}
+        pre = block_preamble(rb)
         for seq in sorted(rows):
             total, attn = rows[seq]
+            # The block column is the number the graph gate reads: spans plus
+            # the launch preamble. The ratios below stay span-based, so a
+            # preamble change cannot move them.
+            block = f"{total + pre[seq]:8d}" if seq in pre else "       -"
             line = (
-                f"        S={seq:<3d} total {total:8d}   attention {100 * attn:4.1f}%"
+                f"        S={seq:<3d} span {total:8d}   block {block}"
+                f"   attention {100 * attn:4.1f}%"
             )
             if seq in nrows:
                 ntotal, nattn = nrows[seq]
