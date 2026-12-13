@@ -356,9 +356,10 @@ void print_markdown(const std::vector<Check>& checks, const DeviceFacts& facts) 
               "above says whether a kernel produces the right answer. That is "
               "covered separately: `ci/run_real.sh` compiles a kernel with the "
               "device toolchain, runs it on a real backend and checks the "
-              "arithmetic.\n\nStream concurrency is still genuinely unproven. "
-              "The command processor runs a single queue, so no test anywhere "
-              "can currently fail because of a race between streams.\n");
+              "arithmetic.\n\nStream concurrency is not measured by this "
+              "report. It is measured separately: `tests/repro/stream_overlap/` "
+              "found independent streams serialized on simx, with no ordering "
+              "between them.\n");
 }
 
 }  // namespace

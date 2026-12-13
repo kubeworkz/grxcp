@@ -109,4 +109,4 @@ Failing at compile time is the point. A mystery at runtime would be worse.
 
 Kernel execution. No kernel runs in *this report*, so nothing above says whether a kernel produces the right answer. That is covered separately: `ci/run_real.sh` compiles a kernel with the device toolchain, runs it on a real backend and checks the arithmetic.
 
-Stream concurrency is still genuinely unproven. The command processor runs a single queue, so no test anywhere can currently fail because of a race between streams.
+Stream concurrency is not measured by this report. It is measured separately: `tests/repro/stream_overlap/` found independent streams serialized on simx, with no ordering between them.
