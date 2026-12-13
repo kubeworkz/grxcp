@@ -43,14 +43,14 @@ The denominator is a curated surface, not the whole CUDA API — see the note at
 | `cudaMemcpyToSymbol` | `grxMemcpyToSymbol` | grxcc registers device symbols from the ELF; a write after the module is loaded reloads it (cuda_mapping.md 7.23) |
 | `cudaMemcpyFromSymbol` | `grxMemcpyFromSymbol` | __constant__ only: the driver gives the host no view of a loaded module, so a __device__ symbol a kernel wrote cannot be read back and is refused |
 | `cudaGetSymbolAddress` | `grxGetSymbolAddress` | returns the link address, which is where the loader puts it; grxMemcpy will not accept it, because the allocation map does not own it |
-| `cudaStreamCreate` | `grxStreamCreate` | ordering is correct; streams do not yet run concurrently because the command processor defaults to one queue; refused on the NPU and PTA, which have no streams |
+| `cudaStreamCreate` | `grxStreamCreate` | ordering is correct; streams do not yet run concurrently because the command processor defaults to one queue; refused on the NPU and PTA: the PTA has no streams, and the NPU advertises them but has no queue path |
 | `cudaStreamCreateWithFlags` | `grxStreamCreateWithFlags` | see cudaStreamCreate |
 | `cudaStreamCreateWithPriority` | `grxStreamCreateWithPriority` | priority reaches the queue but has no effect until multi-queue arbitration is wired |
 | `cudaStreamDestroy` | `grxStreamDestroy` | see cudaStreamCreate: streams are not available on the NPU or PTA |
 | `cudaStreamSynchronize` | `grxStreamSynchronize` | see cudaStreamCreate: streams are not available on the NPU or PTA |
 | `cudaStreamQuery` | `grxStreamQuery` | see cudaStreamCreate: streams are not available on the NPU or PTA |
 | `cudaStreamWaitEvent` | `grxStreamWaitEvent` | see cudaStreamCreate and cudaEventCreate: streams and events are not available on the NPU or PTA |
-| `cudaEventCreate` | `grxEventCreate` | refused on devices without an event capability (the NPU and PTA) |
+| `cudaEventCreate` | `grxEventCreate` | refused on the NPU and PTA: the PTA has no events, and the NPU advertises them but has no event path |
 | `cudaEventCreateWithFlags` | `grxEventCreateWithFlags` | see cudaEventCreate |
 | `cudaEventDestroy` | `grxEventDestroy` | see cudaEventCreate: events are not available on the NPU or PTA |
 | `cudaEventRecord` | `grxEventRecord` | see cudaEventCreate: events are not available on the NPU or PTA |

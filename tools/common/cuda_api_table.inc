@@ -78,7 +78,7 @@ GRX_CUDA_API(cudaGetSymbolAddress,     grxGetSymbolAddress,     PARTIAL,     "me
 GRX_CUDA_API(cudaGetSymbolSize,        grxGetSymbolSize,        MAPPED,      "memory", "")
 
 // --- streams ---------------------------------------------------------------
-GRX_CUDA_API(cudaStreamCreate,           grxStreamCreate,           PARTIAL, "stream", "ordering is correct; streams do not yet run concurrently because the command processor defaults to one queue; refused on the NPU and PTA, which have no streams")
+GRX_CUDA_API(cudaStreamCreate,           grxStreamCreate,           PARTIAL, "stream", "ordering is correct; streams do not yet run concurrently because the command processor defaults to one queue; refused on the NPU and PTA: the PTA has no streams, and the NPU advertises them but has no queue path")
 GRX_CUDA_API(cudaStreamCreateWithFlags,  grxStreamCreateWithFlags,  PARTIAL, "stream", "see cudaStreamCreate")
 GRX_CUDA_API(cudaStreamCreateWithPriority, grxStreamCreateWithPriority, PARTIAL, "stream", "priority reaches the queue but has no effect until multi-queue arbitration is wired")
 GRX_CUDA_API(cudaStreamDestroy,          grxStreamDestroy,          PARTIAL, "stream", "see cudaStreamCreate: streams are not available on the NPU or PTA")
@@ -90,7 +90,7 @@ GRX_CUDA_API(cudaStreamBeginCapture,     ,                          ABSENT,  "st
 GRX_CUDA_API(cudaStreamEndCapture,       ,                          ABSENT,  "stream", "see cudaStreamBeginCapture")
 
 // --- events ----------------------------------------------------------------
-GRX_CUDA_API(cudaEventCreate,          grxEventCreate,          PARTIAL,     "event", "refused on devices without an event capability (the NPU and PTA)")
+GRX_CUDA_API(cudaEventCreate,          grxEventCreate,          PARTIAL,     "event", "refused on the NPU and PTA: the PTA has no events, and the NPU advertises them but has no event path")
 GRX_CUDA_API(cudaEventCreateWithFlags, grxEventCreateWithFlags, PARTIAL,     "event", "see cudaEventCreate")
 GRX_CUDA_API(cudaEventDestroy,         grxEventDestroy,         PARTIAL,     "event", "see cudaEventCreate: events are not available on the NPU or PTA")
 GRX_CUDA_API(cudaEventRecord,          grxEventRecord,          PARTIAL,     "event", "see cudaEventCreate: events are not available on the NPU or PTA")

@@ -2429,6 +2429,61 @@ the GEMM is also asked for as a member of the list of commands grxgpu's runtime
 already submits under one doorbell, because the board plan's S3 found that a
 call a GEMM makes the host's round trip the cost of a small network.
 
+### 7.42 The NPU and PTA have no usable stream path — **OURS, open**
+
+The conformance table marks `cudaStreamCreate` and the rest of the stream calls
+PARTIAL on the NPU and PTA. The cause is not the same on both devices.
+
+The PTA advertises `GRX_CAP_GEMM` only, so `make_queue` refuses it at the
+capability check. The NPU advertises `GRX_CAP_STREAMS` for its MMIO doorbell
+and `STATUS.DONE`, but `probe_npu_device` leaves `d.handle` null and
+`make_queue` has no NPU branch. `grxStreamCreate` therefore reaches
+`vx_queue_create` with a null driver handle; there is no NPU path for it to
+take. The bit describes the NPU's own doorbell, not a `vx_queue_h` this runtime
+can use.
+
+- **Blocks:** every `cudaStream*` call on the NPU and PTA, and the table's
+  PARTIAL status.
+- **Fix:** route `make_queue` through the NPU backend, or clear
+  `GRX_CAP_STREAMS` until it does. The PTA needs a queue transport before it
+  can have streams.
+- **Owner:** GRXCP backend layer; the c930 NPU and PTA teams supply the
+  mechanism.
+
+### 7.43 The NPU and PTA have no usable event path — **OURS, open**
+
+The table marks `cudaEventCreate` and the rest of the event calls PARTIAL. The
+PTA advertises `GRX_CAP_GEMM` only, so the capability check refuses it.
+
+The NPU is not a device without the bit: `populate_npu_properties` sets
+`GRX_CAP_EVENTS` for the completion IRQ (`o_irq`). But
+`grxEventCreateWithFlags` calls `vx_event_create` with `d.handle`, and
+`d.handle` is null on the NPU, so there is no driver event to create. The bit
+describes the IRQ, not a `vx_event_h` this runtime can wait on.
+
+- **Blocks:** `cudaEvent*`, and `cudaStreamWaitEvent` on those devices; the
+  table's PARTIAL status.
+- **Fix:** route event creation and waits through the NPU's completion IRQ, or
+  clear `GRX_CAP_EVENTS` until it does. The PTA needs an event mechanism.
+- **Owner:** GRXCP backend layer; the c930 NPU and PTA teams supply the
+  mechanism.
+
+### 7.44 The NPU and PTA cannot load a module — **OURS, closed: the refusal is correct**
+
+`grxModuleLoad` and `grxModuleLoadData` refuse when `GRX_CAP_KERNEL_LAUNCH` is
+absent. The NPU is a systolic array with `GRX_CAP_GEMM` and no SIMT pipeline;
+the PTA advertises `GRX_CAP_GEMM` only. A `.vxbin` is code for a programmable
+pipeline, so there is no kernel to load and no function for
+`grxModuleGetFunction` to return. The table marks the four module calls PARTIAL.
+
+This is not a missing feature to build. A loader on either device would
+fabricate a capability, which `AGENTS.md` §3 forbids. The entry is closed by
+keeping the refusal; no work item.
+
+- **Blocks:** the CUDA module surface on the NPU and PTA, by design.
+- **Owner:** GRXCP backend layer; the NPU and PTA teams own the capability
+  sets.
+
 ## 8. Where GRX-G100 is *ahead* of the reference
 
 Worth recording, because the platform should expose these rather than
