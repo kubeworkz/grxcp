@@ -75,7 +75,7 @@ kernels; GRXCP supplies the primitives underneath.
 
 **Engine honesty.** Each kit names the engine it uses and refuses work that
 engine cannot do. There is no silent fallback. A GEMM on the PTA tile reports
-`analogGemm`; a warp-shuffle emulation sets `warpShuffleIsEmulated`; a host
+`analogGemm`; a software texture path sets `textureIsEmulated`; a host
 clock event clears `eventTimingIsDeviceSide`. A new emulation gets a new flag
 before it gets a customer.
 

@@ -44,7 +44,7 @@ These are the rules most likely to be violated by a well-meaning change.
   that implies hardware — it creates performance cliffs the user cannot see
   and cannot measure.
 - **Every sanctioned emulation is reported through a device property.** The
-  warp-shuffle fallback sets `warpShuffleIsEmulated`; the host-clock event
+  software texture path sets `textureIsEmulated`; the host-clock event
   timing clears `eventTimingIsDeviceSide`; a GEMM on a photonic tile, a c930's
   or the PTA chiplet's, is reported by `analogGemm`. If you add another, add its
   flag.
@@ -59,7 +59,8 @@ These are the rules most likely to be violated by a well-meaning change.
 - **No invented device numbers.** Everything in `grxDeviceProp_t` comes from
   `vx_device_query` or from a formula documented in an upstream design doc.
   If you cannot source a field, report the "unknown" sentinel (-1), the way
-  `numRegs` does until the compiler supplies it.
+  `numRegs` does when the call graph is indirect or the module was not built by
+  `grxcc`.
 - **Publish the conformance pass rate.** It goes up over time; hiding it
   helps nobody. The chipStar work's published rv32 number is the precedent.
 - **Gaps go in the gap register.** If you discover a CUDA behavior GRXCP

@@ -728,7 +728,7 @@ stricter than the surface is comfortable with.
   executing 32-wide is fine, and one reporting 32 while executing four is a lie
   that produces wrong answers in `__shfl` code. If the warp width differs, the
   layer must refuse those kernels.
-- **Any emulation gets a property flag** — the pattern `warpShuffleIsEmulated`,
+- **Any emulation gets a property flag** — the pattern `textureIsEmulated`,
   `eventTimingIsDeviceSide` and `analogGemm` already establish. A PTX path that
   legalises a 16x16x16 fragment into four tiles is emulating, and says so.
 - **No performance claim transfers from ZLUDA.** "Near-native on AMD" is a

@@ -1507,7 +1507,7 @@ before phase C1 lands, not after.
 **"Every sanctioned emulation is reported through a device property"**
 (`AGENTS.md` §3). A c930 running a PTA tile is not computing the GEMM the
 caller asked for; it is computing a noisy approximation of it. That is exactly
-the class of thing `warpShuffleIsEmulated` exists for. It needs a property —
+the class of thing `textureIsEmulated` exists for. It needs a property —
 `gemmIsAnalogEmulated`, or better a small struct carrying the effective bits
 and the seed — and `grx-smi` should print it in the same "software stand-ins in
 effect" section that already exists for this purpose. The program plan settled

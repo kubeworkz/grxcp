@@ -394,8 +394,8 @@ calling warp: `include/grx/device/grx_tex.h`, with the host side in
 `include/grx/grx_texture.h`.
 
 This is architecture section 10 rule 5's sanctioned exception and nothing
-wider — an emulation reported through a device property, the way the warp
-shuffle is. `grxDeviceProp_t.textureIsEmulated` reads **1**, `grx-conform`
+wider — an emulation reported through a device property, with the property as
+part of the gate. `grxDeviceProp_t.textureIsEmulated` reads **1**, `grx-conform`
 prints it, and the TEXTURE GATE checks that it still does, so a green run that
 quietly stopped reporting the emulation fails.
 

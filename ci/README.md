@@ -906,7 +906,7 @@ units are driven by the graphics path and unreachable from compute
 (`cuda_mapping.md` 7.8, still open), so `grx::tex<>` addresses and filters in
 SOFTWARE, in the calling warp. That is architecture section 10 rule 5's
 sanctioned exception and nothing wider: an emulation reported through a device
-property, as the warp-shuffle fallback is. **The flag is part of the gate** —
+property. **The flag is part of the gate** —
 `grxDeviceProp_t.textureIsEmulated` must read 1, so a green run that quietly
 stopped reporting the emulation fails. A phase gate closed by counting entry
 points that pretended to be hardware would be the worst outcome available.

@@ -359,8 +359,9 @@ The smem term is the fixed-stride allocator's `usable_slots` computation
 verbatim (`cta_clustering_and_dispatch.md` §3.1) — *not* CUDA's
 register-pressure model, because GRX-G100's dispatcher does not gate CTA
 admission on register count today. `grxFuncGetAttributes` reports
-`numRegs = -1` (unknown) until `grxcc` emits per-kernel register metadata
-into the `.vxbin` footer (Phase 4); it never reports a fabricated number.
+`numRegs` measured by `grxcc` from the device ELF; it reports -1 when the call
+graph is indirect or the module was not built by `grxcc`, and never a
+fabricated number.
 `vx_device_max_occupancy_grid` supplies the device's natural block dims as
 the search seed.
 
@@ -512,13 +513,12 @@ thin renames — a design goal, not a shortcut:
 | `__activemask()`, `__ballot_sync()` | `vx_active_threads()` |
 | divergence, predication | `vx_split`/`vx_join`/`vx_pred` (compiler-emitted) |
 
-**The one real language gap: general warp shuffle.** `vx_wgather` is a
-*4-lane group* gather (its documented use is a 4×4 transpose), not an
-arbitrary-lane shuffle. `__shfl_sync`, `__shfl_xor_sync`, `__shfl_up/down_sync`
-across a 32-lane warp have no single-instruction backing today. GRXCP ships
-a correct LMEM-staged fallback (write lane value to a per-warp shared slot,
-`__syncwarp`, read the source lane) and files an ISA RFC for a `WSHFL`
-instruction. See [`cuda_mapping.md`](cuda_mapping.md) §7.1.
+**Warp shuffle is native.** `vx_wgather` is a *4-lane group* gather (its
+documented use is a 4×4 transpose), not an arbitrary-lane shuffle, but the ISA
+has `SHFL.UP`, `SHFL.DOWN`, `SHFL.BFLY`, `SHFL.IDX` and the `VOTE.*` family,
+ungated, and SimX implements them. `grx_warp.h` issues them directly; the LMEM
+fallback was deleted rather than kept. See
+[`cuda_mapping.md`](cuda_mapping.md) §7.1.
 
 ---
 
@@ -535,7 +535,7 @@ design already defines (`gpu_chip_design.md` §7.1):
 | global | `__device__` / `grxMalloc` | HBM via L2 | exists |
 | local (spill) | (automatic) | per-thread spill in device memory | exists |
 | `__constant__` | `__constant__` | **gap** — no broadcast constant path exposed | Phase 6 |
-| texture / surface | `grx::tex<>` | TEX units + TCACHE | exists in HW, not exposed to compute |
+| texture / surface | `grx::tex<>` | TEX units + TCACHE | exists in HW; compute path emulated, `textureIsEmulated` = 1 — §7.8 |
 
 **Consistency.** The device-side memory model is release-consistency with
 scoped fences, matching `vx_fence` and the AMO-at-LLC design
@@ -618,7 +618,7 @@ Ordered by leverage, not by CUDA's alphabet:
 
 | Library | v1 scope | Backing |
 |---|---|---|
-| **grxBLAS** | GEMM (fp32/fp16/bf16/int8), GEMV, AXPY, batched GEMM | TCU WGMMA + DXA multicast staging; the `sgemm_tcu_wg_dxa_mcast` kernel family already exists as a tuned reference in `grxgpu/tests/` |
+| **grxBLAS** | GEMM (fp32/fp16/bf16/int8), GEMV, AXPY, batched GEMM | TCU WMMA + DXA multicast staging; WGMMA is off in this sysroot (cuda_mapping.md 7.19) |
 | **grxDNN** | conv2d (implicit GEMM), pooling, softmax, layernorm, GELU, attention | grxBLAS + custom kernels |
 | **grxRAND** | Philox 4×32-10, XORWOW; host + device APIs | pure compute, no HW dependency |
 | **grxFFT** | 1D/2D/3D complex + real, radix-2/4 Stockham | LMEM-resident butterflies |
@@ -731,9 +731,9 @@ GRXCP inherits the GRX-G100 project's verification discipline, adapted:
 5. **No fabricated capability.** A GRXCP entry point either works or returns
    `grxErrorNotSupported`. Emulating a hardware feature in software behind
    an API that implies hardware is banned; it produces performance cliffs
-   users cannot see. (The one sanctioned exception is the documented warp
-   shuffle fallback, which is explicitly reported through
-   `grxDeviceProp_t.warpShuffleIsEmulated`.)
+   users cannot see. (The one sanctioned exception is the documented software
+   texture path, which is explicitly reported through
+   `grxDeviceProp_t.textureIsEmulated`.)
 
 ---
 
@@ -748,9 +748,9 @@ GRXCP inherits the GRX-G100 project's verification discipline, adapted:
    Clang plugin/AST rewriter, so Phase 1 users write real CUDA-shaped source
    rather than explicit `grxLaunchKernel` calls? Worth a spike; it changes
    how demo-able Phase 1 is.
-3. **Warp shuffle ISA** — `WSHFL` as a new custom instruction (cost: RTL +
-   SimX + parity case) versus generalizing `WGATHER` beyond 4 lanes. Needs
-   an area/timing estimate from the GRX-G100 side before it can be scheduled.
+3. **Warp shuffle ISA** — closed: the ISA already has `SHFL.*` and `VOTE.*`,
+   ungated, and SimX implements them; no `WSHFL` extension is needed
+   (`cuda_mapping.md` §7.1).
 4. **`__constant__` implementation** — dedicated 64 KB broadcast path (as
    the chip design lists) versus mapping to read-only global with a
    `__ldg`-style non-coherent load hint. The second is nearly free and may be
