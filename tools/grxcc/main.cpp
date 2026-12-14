@@ -1179,6 +1179,33 @@ bool mentions_size_t(const std::string& decl) {
   return false;
 }
 
+// True when a declaration has a `long` that is 8 bytes on this host and 4 on an
+// rv32 device. `long long` and `long double` are the exceptions: both are the
+// same width on the two targets, so they need no narrowing and no refusal.
+bool mentions_narrowing_long(const std::string& decl) {
+  std::vector<std::string> tok;
+  for (size_t i = 0; i < decl.size();) {
+    if (!ident_char(decl[i])) {
+      ++i;
+      continue;
+    }
+    size_t j = i;
+    while (j < decl.size() && ident_char(decl[j])) ++j;
+    tok.push_back(decl.substr(i, j - i));
+    i = j;
+  }
+  for (size_t i = 0; i < tok.size(); ++i) {
+    if (tok[i] != "long") continue;
+    const std::string next = i + 1 < tok.size() ? tok[i + 1] : std::string();
+    if (next == "long" || next == "double") {
+      ++i;              // `long long`: 8 bytes on both; `long double`: 16
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 // The argument struct. The DEVICE pass gets the declarations as written, so
 // the offsets the kernel reads are the device compiler's. The HOST pass gets
 // the same names with the members a 32-bit device would see, selected by the
@@ -2084,6 +2111,28 @@ int main(int argc, char** argv) {
                    "grxcc: no %s, so 64-bit kernel arguments are assumed\n",
                    built.c_str());
     }
+  }
+
+  // A `long` parameter is the one width this driver cannot reconcile: the host
+  // declares it 8 bytes, the device 4, and the narrowing above covers pointers
+  // and size_t only. Narrowing it silently would mislay every field after it
+  // the moment the value does not fit, so it is refused by name.
+  if (device_is_32) {
+    bool refused = false;
+    for (const Kernel& k : relocated.kernels) {
+      for (const Param& p : k.params) {
+        if (p.is_pointer || !mentions_narrowing_long(p.decl)) continue;
+        std::fprintf(stderr,
+                     "%s:%d: error: parameter `%s' of kernel `%s' is a "
+                     "long-width type: 8 bytes on this host, 4 on a 32-bit "
+                     "device. grxcc does not narrow it, so the argument blob "
+                     "would be mislaid. Use int32_t/uint32_t, or `long long` "
+                     "where eight bytes are meant.\n",
+                     source.c_str(), k.line, p.decl.c_str(), k.name.c_str());
+        refused = true;
+      }
+    }
+    if (refused) return 1;
   }
 
   // ---- 3. fat binary + registration ----------------------------------------

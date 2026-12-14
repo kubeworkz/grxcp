@@ -44,7 +44,9 @@ The SPIR-V path has an unfixed hazard: host `size_t` is 8 bytes and device
 not inherit it — the driver knows each kernel's parameter layout, so it
 narrows pointer and `size_t` parameters at pack time and emits a diagnostic
 when host and device widths disagree in a way that cannot be narrowed
-losslessly.
+losslessly. A `long` or `unsigned long` parameter is that case at rv32: it is
+eight bytes on the host and four on the device, so it is refused by name
+rather than packed into a blob the kernel would misread.
 
 ## Flags
 
