@@ -417,8 +417,9 @@ between the two blocks the merge, because it is either a GRXCP bug or an
 upstream model-parity bug and both matter.
 
 Tier 2 needs an installed GRX-G100 sysroot. `ci/build_sysroot.sh` builds one
-from a grxgpu checkout without needing the RISC-V toolchain, LLVM or Verilator
-— the driver and the SimX backend are plain C++:
+from a grxgpu checkout without needing the RISC-V toolchain or LLVM — the
+driver and the SimX backend are plain C++. Add `--rtlsim` to also build the
+Verilated RTL backend; that needs Verilator in the tool directory.
 
 ```sh
 ./ci/build_sysroot.sh --grxgpu ../grxgpu
@@ -465,9 +466,10 @@ unset — ends with `gate NAME SKIPPED on simx`, not a pass. The skip message
 itself is unchanged; only the final line stops claiming work that did not
 happen.
 
-**The Phase 0 exit gate is a tier-2 result**, and it passes on `simx`. `rtlsim`
-additionally needs Verilator and the `hw/dpi` sources, so it is not yet part of
-this script.
+**The Phase 0 exit gate is a tier-2 result**, and it passes on `simx` and on
+`rtlsim`. `rtlsim` needs Verilator and the `hw/dpi` sources; build the sysroot
+with `--rtlsim` to include it. The SHOWCASE GATE records on every backend the
+sysroot can open.
 
 `test_launch` runs in tier 1 only. It builds modules in the mock driver's own
 image format, which the real loader has no reason to accept.

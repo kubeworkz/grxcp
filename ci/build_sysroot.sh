@@ -2,13 +2,14 @@
 # Build a GRX-G100 sysroot from a grxgpu checkout, far enough for GRXCP.
 #
 # GRXCP links against the INSTALLED sysroot and never against a source tree
-# (AGENTS.md section 2). This script produces that sysroot. It builds only what
-# the runtime needs -- the SimX backend and the driver -- which deliberately
-# avoids the RISC-V toolchain, LLVM and Verilator. Building a kernel needs
-# those; enumerating a device, allocating memory and moving data does not.
+# (AGENTS.md section 2). This script produces that sysroot. It builds the SimX
+# backend and the driver, which deliberately avoids the RISC-V toolchain and
+# LLVM. Building a kernel needs those; enumerating a device, allocating memory
+# and moving data does not. Pass --rtlsim to also build the Verilated RTL
+# backend, which needs Verilator in $TOOLDIR/verilator.
 #
 #   ./ci/build_sysroot.sh --grxgpu <path> [--xlen 64] [--jobs N]
-#                         [--tooldir <path>]
+#                         [--tooldir <path>] [--rtlsim]
 #                         [--configs "-DVX_CFG_EXT_TCU_ENABLE ..."]
 #
 # On success it prints the VORTEX_PATH to export. Roughly ten minutes cold,
@@ -52,6 +53,7 @@ FIX_LINE_ENDINGS=0
 WORKDIR=""
 CONFIGS="${CONFIGS:-}"
 TOOLDIR="${TOOLDIR:-$HOME/tools}"
+RTLSIM=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -61,9 +63,10 @@ while [[ $# -gt 0 ]]; do
     --workdir)           WORKDIR="$2"; shift 2 ;;
     --tooldir)           TOOLDIR="$2"; shift 2 ;;
     --configs)           CONFIGS="$2"; shift 2 ;;
+    --rtlsim)            RTLSIM=1; shift ;;
     --fix-line-endings)  FIX_LINE_ENDINGS=1; shift ;;
     -h|--help)
-      sed -n '2,43p' "$0" | sed 's|^# \{0,1\}||'
+      awk 'NR > 1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "$0"
       exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -80,6 +83,10 @@ WORKDIR="${WORKDIR:-$GRXGPU}"
 for tool in cmake g++ make python3 git; do
   command -v "$tool" >/dev/null || { echo "error: $tool not found" >&2; exit 1; }
 done
+if [[ "$RTLSIM" == "1" && ! -x "$TOOLDIR/verilator/bin/verilator" ]]; then
+  echo "error: --rtlsim needs Verilator at $TOOLDIR/verilator/bin/verilator" >&2
+  exit 1
+fi
 
 # --- 1. line endings -------------------------------------------------------
 if grep -qU $'\r' "$GRXGPU/configure" 2>/dev/null; then
@@ -163,11 +170,14 @@ bash ../configure --xlen="$XLEN" --tooldir="$TOOLDIR"
 
 echo "==> building the driver and the SimX backend"
 echo "    CONFIGS=${CONFIGS:-<VX_config.toml defaults>}"
-# Only simx: rtlsim needs Verilator and the hw/dpi sources, and nothing in
-# GRXCP's current gates requires it.
 export CONFIGS
 make -C sw/runtime/simx -j"$JOBS"
 make -C sw/runtime/stub  -j"$JOBS" 2>/dev/null || true
+if [[ "$RTLSIM" == "1" ]]; then
+  echo "==> building the rtlsim backend (Verilator)"
+  # PERF_ENABLE supplies the MPM counters grx-prof reads for device cycles.
+  make -C sw/runtime/rtlsim -j"$JOBS" THREADS="$JOBS" PERF=1
+fi
 
 # The CTA runtime (libvortex2.a) is device code, so it needs the RISC-V
 # toolchain the rest of this script deliberately avoids. Build it here when the
@@ -210,7 +220,7 @@ Sysroot ready.
   export VORTEX_PATH=$VORTEX_PATH
   export PKG_CONFIG_PATH=\$VORTEX_PATH/lib/pkgconfig:\$PKG_CONFIG_PATH
   export LD_LIBRARY_PATH=\$VORTEX_PATH/runtime/lib:\$LD_LIBRARY_PATH
-  export VORTEX_DRIVER=simx
+  export VORTEX_DRIVER=simx   # or rtlsim
 
 Then run GRXCP's tier-2 gates:
 

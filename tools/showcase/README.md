@@ -167,7 +167,9 @@ true is refused: a dirty record is not reproducible from its source commit.
 README then says the record is not reproducible.
 
 ```sh
-bash tools/showcase/publish.sh --bundle build-real/showcase/simx/bundle
+bash tools/showcase/publish.sh \
+  --bundle build-real/showcase/simx/bundle \
+  --bundle build-real/showcase/rtlsim/bundle
 ```
 
 The branch is force-pushed, the same rule as the PTA web module: the branch is
@@ -182,12 +184,15 @@ because `record.sh` checks tracked files only.
 ```sh
 git status --porcelain --untracked-files=no   # must print nothing
 GRXGPU=<path> TOOLDIR=<path> bash ci/run_real.sh --only showcase
-python3 -c 'import json; print(json.load(open("build-real/showcase/simx/bundle/manifest.json"))["build"]["dirty"])'
-bash tools/showcase/publish.sh --bundle build-real/showcase/simx/bundle
+python3 -c 'import json; [print(b, json.load(open(f"build-real/showcase/{b}/bundle/manifest.json"))["build"]["dirty"]) for b in ("simx", "rtlsim")]'
+bash tools/showcase/publish.sh \
+  --bundle build-real/showcase/simx/bundle \
+  --bundle build-real/showcase/rtlsim/bundle
 ```
 
-The third command must print `False`. If it prints `True`, the tree is still
-dirty; do not publish. Pass every available backend bundle to publish both.
+The third command must print `simx False` and `rtlsim False`. If either prints
+`True`, the tree is still dirty; do not publish. Pass every available backend
+bundle to publish them together.
 
 ## What the checker does not prove
 
@@ -200,5 +205,5 @@ dirty; do not publish. Pass every available backend bundle to publish both.
 - It does not prove the sample's own check is right, or that the sanitizer's
   reported line is the planted one; those are `tests/cuda_samples/` and the
   SANITIZE GATE's claims.
-- A passing re-run on `simx` measures the model. It is not a claim about
-  silicon.
+- A passing re-run on `simx` or `rtlsim` measures a model. It is not a claim
+  about silicon.

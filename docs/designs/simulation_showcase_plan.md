@@ -1,8 +1,8 @@
 # Simulation showcase plan
 
 **Status:** Active plan. S0 is complete on `simx`. S1 is in progress: the gate,
-the bundle and the publish path are built, and a clean `simx` bundle is
-published; `rtlsim` is not available in this sysroot. S2 and S3 are not started.
+the bundle and the publish path are built, and clean `simx` and `rtlsim` bundles
+are published. S2 and S3 are not started.
 **Companions:** [`grxcp_roadmap.md`](grxcp_roadmap.md),
 [`cuda_mapping.md`](cuda_mapping.md),
 [`developer_interface.md`](developer_interface.md),
@@ -204,6 +204,6 @@ These follow AGENTS.md section 3, applied to a public page.
 | Phase | State |
 |---|---|
 | S0 workload and record format | six-sample workload recorded on `simx`, with the library run and the sanitizer run |
-| S1 recorder, gate, publish | gate, bundle and publish path built; clean `simx` bundle published; `rtlsim` skipped (no backend in this sysroot) |
+| S1 recorder, gate, publish | gate, bundle and publish path built; clean `simx` and `rtlsim` bundles published |
 | S2 the site renders the record | not started |
 | S3 live simulation | not started, and optional |
