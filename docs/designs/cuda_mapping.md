@@ -2619,9 +2619,10 @@ same ring — tail delivered, one unretired `CMD_LAUNCH` at the head — and the
 same drain state, and the three threads they found are this dump's three real
 threads. The `LD_PRELOAD` capture read the same host stack tail
 (`Event::wait_value` under `Queue::finish` under `vx_queue_finish`) and named
-the launch it caught. Its two-thread list is the one claim this dump does not
-support: the simulator thread was there and running. A list that stops at two
-threads was incomplete, not a different state. The launches differ — this dump
+the launch it caught. Its two-thread list is the one claim this dump cannot
+settle: the dump reads this stall, not that process. It does show a simulator
+thread alive in a stall with the same host stack tail, so two listed threads
+are not proof that the process had none. The launches differ — this dump
 catches a block graph launch, the earlier capture the one-shot `sgemm_shape`
 query on grxDNN's own grxBLAS handle — and both are one `CMD_LAUNCH` that never
 retires.
