@@ -709,8 +709,8 @@ The **BLOCK SGEMM IN SITU** gate (`ci/sweep_block_sgemm.py`) asks the same
 question where the GEMMs actually live. It flips **exactly one** of the block's
 sgemm calls to a different kernel, runs the whole block again, and prices the
 difference — once per call per alternative, at both sequence lengths, with
-nothing else moving. On all 72 flips the rule picks the kernel that makes the
-block faster. **136 seconds**; 74 runs of the block bench, and it is the gate
+nothing else moving. On all 90 flips the rule picks the kernel that makes the
+block faster. **375 seconds**; 92 runs of the block bench, and it is the gate
 that decides what ships.
 
 It was 405 seconds until the bench learned `--only-shape`. A flipped call
