@@ -52,6 +52,7 @@ reported, not gated, for the same reason the isolated sweep does that.
 
 import argparse
 import csv
+import glob
 import json
 import os
 import subprocess
@@ -102,18 +103,64 @@ ENV_FOR = {
 # for a hang; it exists to turn a stuck kernel into a reported result.
 RUN_TIMEOUT_S = 120.0
 
+# A DUMP COMES FROM THE LIVE PROCESS, so the watchdog fires AT the bound and the
+# kill waits a few seconds longer than it. Without the margin the timeout would
+# reap the process before it could read its own threads and queue.
+DUMP_GRACE_S = 5.0
+WATCHDOG_SRC = os.path.join(HERE, "stall_watchdog.c")
+
 
 class RunTimeout(Exception):
     """A block run was killed after RUN_TIMEOUT_S seconds."""
 
+    def __init__(self, message, dump=None):
+        super().__init__(message)
+        self.dump = dump
 
-def run_block(binary, env_extra, out_json, trace=None, shape=None):
+
+def build_watchdog(tmp):
+    """The preload that dumps a stalled run; None when gcc cannot build it."""
+    out = os.path.join(tmp, "libstall_watch.so")
+    try:
+        r = subprocess.run(["gcc", "-O2", "-shared", "-fPIC", "-o", out,
+                            WATCHDOG_SRC, "-lpthread"],
+                           capture_output=True, text=True)
+    except OSError:
+        return None
+    return out if r.returncode == 0 else None
+
+
+def find_stall_dump(prefix):
+    """The dump the watchdog wrote for this run, or None.
+
+    The watchdog adds the pid, because the bench forks and two processes
+    sharing one file would interleave the maps of two address spaces.
+    """
+    for path in sorted(glob.glob(prefix + ".*")):
+        try:
+            with open(path, errors="replace") as f:
+                if "=== HOST" in f.read():
+                    return path
+        except OSError:
+            continue
+    return None
+
+
+def run_block(binary, env_extra, out_json, trace=None, shape=None,
+              watchdog=None, dump=None):
     env = dict(os.environ)
     for k in list(ENV_FOR.values()) + ["GRXBLAS_SGEMM_TRACE"]:
         env.pop(k, None)
     env.update(env_extra)
     if trace:
         env["GRXBLAS_SGEMM_TRACE"] = trace
+    timeout = RUN_TIMEOUT_S
+    if watchdog and dump:
+        preload = env.get("LD_PRELOAD", "")
+        env["LD_PRELOAD"] = f"{watchdog} {preload}".strip()
+        env["STALL_WATCH_SECONDS"] = f"{RUN_TIMEOUT_S:.0f}"
+        env["STALL_WATCH_OUT"] = dump
+        timeout += DUMP_GRACE_S
     # --sweep: the bench's differential control is about the block as it ships,
     # and every run here has one of its GEMMs forced onto another kernel. See
     # the flag's note in tests/bench/block_cycles.cpp. Nothing else is
@@ -127,11 +174,14 @@ def run_block(binary, env_extra, out_json, trace=None, shape=None):
         argv += ["--only-shape", str(shape)]
     try:
         r = subprocess.run(argv, env=env, capture_output=True, text=True,
-                           timeout=RUN_TIMEOUT_S)
+                           timeout=timeout)
     except subprocess.TimeoutExpired:
         # subprocess.run() kills and reaps the child before it raises this.
         raise RunTimeout(
             f"killed after {RUN_TIMEOUT_S:.0f}s") from None
+    found = find_stall_dump(dump) if dump else None
+    if found:
+        raise RunTimeout(f"stopped at {RUN_TIMEOUT_S:.0f}s", found)
     if r.returncode == 77:
         return None, 77
     if r.returncode != 0:
@@ -155,6 +205,10 @@ def shape_of(row):
 
 def sweep(binary, out_path=None):
     tmp = tempfile.mkdtemp(prefix="blocksweep.")
+    watchdog = build_watchdog(tmp)
+    if watchdog is None:
+        print("  note: no stall dump this sweep; gcc did not build "
+              "ci/stall_watchdog.c")
     flips, unreachable, outside, timed_out = [], 0, 0, 0
     baselines, shape_seqs = [], []
     ok_overall = True
@@ -168,10 +222,13 @@ def sweep(binary, out_path=None):
         try:
             base, rc = run_block(
                 binary, {}, os.path.join(tmp, f"base{shape}.json"),
-                trace, shape=shape)
+                trace, shape=shape, watchdog=watchdog,
+                dump=os.path.join(tmp, f"stall{shape}_base"))
         except RunTimeout as exc:
             print(f"  shape {shape}: the block bench {exc}; nothing can be "
                   f"priced")
+            if exc.dump:
+                print(f"  stall dump: {exc.dump}")
             return 1
         if rc == 77:
             print("  no device or no kernels; skipping")
@@ -209,12 +266,16 @@ def sweep(binary, out_path=None):
                     doc, rc = run_block(
                         binary, {ENV_FOR[alt]: f"#{call}"},
                         os.path.join(tmp, f"f{shape}_{call}_{alt}.json"),
-                        ftrace, shape=shape)
-                except RunTimeout:
+                        ftrace, shape=shape, watchdog=watchdog,
+                        dump=os.path.join(
+                            tmp, f"stall{shape}_{call}_{alt}"))
+                except RunTimeout as exc:
                     timed_out += 1
                     print(f"  {call:>4}  {shape_of(row):<14} {ran:>5}  "
                           f"{alt:>7} {'--':>9}  failed: no answer in "
                           f"{RUN_TIMEOUT_S:.0f}s, not priced")
+                    if exc.dump:
+                        print(f"        stall dump: {exc.dump}")
                     continue
                 if doc is None:
                     print(f"  {call:>4}  flip to {alt} failed (rc={rc})")

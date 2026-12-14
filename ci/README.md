@@ -746,7 +746,9 @@ every priced flip passed. A timed-out **baseline** aborts the sweep instead,
 because nothing can be priced without it. The bound is not a fix and is not
 reported as one: a stalled run used to hold the whole sweep, and the stall is a
 launch the device never finishes (`cuda_mapping.md` 7.48), not the price of a
-row. A run that cannot finish now costs one row rather than the gate.
+row. A run that cannot finish now costs one row rather than the gate, and a
+run that stops at the bound leaves a stall dump in the sweep's temporary
+directory: the flip's line prints its path.
 
 The dump behind that gap comes from `ci/stall_watchdog.c`: an `LD_PRELOAD` that
 signals every thread of a run, records each stack and reads the command

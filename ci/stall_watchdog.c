@@ -11,11 +11,12 @@
  *
  *   gcc -O2 -shared -fPIC -o /tmp/libstall_watch.so ci/stall_watchdog.c -lpthread
  *   LD_PRELOAD=/tmp/libstall_watch.so STALL_WATCH_SECONDS=30 ./bench ... >> run.log 2>&1
- *   python3 ci/symbolize_stall_dump.py /tmp/stall-dump.<pid>.log
+ *   python3 ci/symbolize_stall_dump.py /tmp/stall-dump.<pid>
  *
- * The dump goes to STALL_WATCH_OUT, default /tmp/stall-dump.<pid>.log, one
- * file per process: the bench forks, and two processes appending to one file
- * interleave their writes.
+ * The dump goes to <STALL_WATCH_OUT>.<pid>, default /tmp/stall-dump.<pid>, one
+ * file per process: the bench forks, and two processes sharing one file would
+ * interleave their maps, which describe different address spaces. A run that
+ * ends before the bound writes no file.
  *
  * It reads grxgpu's Device, Queue and CommandProcessor by offset because none
  * of them is installed by `make install`. The offsets below are a snapshot of
@@ -93,12 +94,10 @@ static void say(const char* b, int n) {
 
 static void open_out(void) {
     if (out_fd >= 0) return;
-    const char* path = getenv("STALL_WATCH_OUT");
-    char def[64];
-    if (!path || !path[0]) {
-        snprintf(def, sizeof def, "/tmp/stall-dump.%d.log", (int)getpid());
-        path = def;
-    }
+    const char* base = getenv("STALL_WATCH_OUT");
+    char path[512];
+    if (!base || !base[0]) base = "/tmp/stall-dump";
+    snprintf(path, sizeof path, "%s.%d", base, (int)getpid());
     out_fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
 }
 
@@ -208,9 +207,17 @@ static int find_q(unsigned long long plat, unsigned long long ring, struct cpq* 
 /* ----- one dump ---------------------------------------------------------- */
 
 static int phase;
+static int wd_tid;
+static int wd_secs;
 
 static void dump_all(void) {
     open_out();
+    if (phase == 1) {
+        char wd[96];
+        int wn = snprintf(wd, sizeof wd, "=== WD tid=%d seconds=%d\n",
+                          wd_tid, wd_secs);
+        say(wd, wn);
+    }
     DIR* d = opendir("/proc/self/task");
     char tl[2048]; int to = 0;
     int tids[64], nt = 0;
@@ -321,11 +328,8 @@ static void* watchdog(void* arg) {
     int secs = 30;
     const char* s = getenv("STALL_WATCH_SECONDS");
     if (s) secs = atoi(s);
-    open_out();
-    char wd[96];
-    int wn = snprintf(wd, sizeof wd, "=== WD tid=%d seconds=%d\n",
-                      (int)syscall(SYS_gettid), secs);
-    say(wd, wn);
+    wd_tid = (int)syscall(SYS_gettid);
+    wd_secs = secs;
     sleep(secs);
     load_maps();
     phase = 1;
