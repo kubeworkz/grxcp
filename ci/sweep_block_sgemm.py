@@ -95,6 +95,18 @@ ENV_FOR = {
 }
 
 
+# A HANGING FLIP MUST COST ONE RUN, NOT THE SWEEP. A clean block run takes a
+# few seconds on simx. sgemm_4x4 at S=16 call 6 once spun without end, and the
+# sweep waited with it until it was killed from outside, having checked fewer
+# calls than it set out to. The bound is generous so a slow machine is not taken
+# for a hang; it exists to turn a stuck kernel into a reported result.
+RUN_TIMEOUT_S = 120.0
+
+
+class RunTimeout(Exception):
+    """A block run was killed after RUN_TIMEOUT_S seconds."""
+
+
 def run_block(binary, env_extra, out_json, trace=None, shape=None):
     env = dict(os.environ)
     for k in list(ENV_FOR.values()) + ["GRXBLAS_SGEMM_TRACE"]:
@@ -113,7 +125,13 @@ def run_block(binary, env_extra, out_json, trace=None, shape=None):
     argv = [binary, "--out", out_json, "--sweep"]
     if shape is not None:
         argv += ["--only-shape", str(shape)]
-    r = subprocess.run(argv, env=env, capture_output=True, text=True)
+    try:
+        r = subprocess.run(argv, env=env, capture_output=True, text=True,
+                           timeout=RUN_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        # subprocess.run() kills and reaps the child before it raises this.
+        raise RunTimeout(
+            f"killed after {RUN_TIMEOUT_S:.0f}s") from None
     if r.returncode == 77:
         return None, 77
     if r.returncode != 0:
@@ -137,7 +155,7 @@ def shape_of(row):
 
 def sweep(binary, out_path=None):
     tmp = tempfile.mkdtemp(prefix="blocksweep.")
-    flips, unreachable, outside = [], 0, 0
+    flips, unreachable, outside, timed_out = [], 0, 0, 0
     baselines, shape_seqs = [], []
     ok_overall = True
 
@@ -147,8 +165,14 @@ def sweep(binary, out_path=None):
     # every flip, spent 405 seconds to compute a column of zeros.
     for shape in (0, 1):
         trace = os.path.join(tmp, f"census{shape}.csv")
-        base, rc = run_block(binary, {}, os.path.join(tmp, f"base{shape}.json"),
-                             trace, shape=shape)
+        try:
+            base, rc = run_block(
+                binary, {}, os.path.join(tmp, f"base{shape}.json"),
+                trace, shape=shape)
+        except RunTimeout as exc:
+            print(f"  shape {shape}: the block bench {exc}; nothing can be "
+                  f"priced")
+            return 1
         if rc == 77:
             print("  no device or no kernels; skipping")
             return 77
@@ -181,10 +205,17 @@ def sweep(binary, out_path=None):
                 if alt == ran:
                     continue
                 ftrace = os.path.join(tmp, f"t{shape}_{call}_{alt}.csv")
-                doc, rc = run_block(
-                    binary, {ENV_FOR[alt]: f"#{call}"},
-                    os.path.join(tmp, f"f{shape}_{call}_{alt}.json"),
-                    ftrace, shape=shape)
+                try:
+                    doc, rc = run_block(
+                        binary, {ENV_FOR[alt]: f"#{call}"},
+                        os.path.join(tmp, f"f{shape}_{call}_{alt}.json"),
+                        ftrace, shape=shape)
+                except RunTimeout:
+                    timed_out += 1
+                    print(f"  {call:>4}  {shape_of(row):<14} {ran:>5}  "
+                          f"{alt:>7} {'--':>9}  failed: no answer in "
+                          f"{RUN_TIMEOUT_S:.0f}s, not priced")
+                    continue
                 if doc is None:
                     print(f"  {call:>4}  flip to {alt} failed (rc={rc})")
                     return rc or 1
@@ -206,7 +237,8 @@ def sweep(binary, out_path=None):
     print()
     print(f"  {len(flips)} flips measured, one call at a time; "
           f"{unreachable} alternatives were not reachable; "
-          f"{outside} calls sat outside every measured stage.")
+          f"{timed_out} timed out; {outside} calls sat outside every "
+          f"measured stage.")
     print(f"  {len(hurt)} made the block slower (the rule was right there).")
     print(f"  {len(helped)} made it FASTER (the rule picked a slower kernel).")
     for h in helped:
@@ -223,6 +255,11 @@ def sweep(binary, out_path=None):
     print()
     print(f"  {'ok  ' if ok_overall else 'FAIL'}  no call's kernel choice can "
           f"be improved by changing it in place")
+    if timed_out:
+        print(f"  FAIL  {timed_out} alternative"
+              f"{'s' if timed_out != 1 else ''} did not finish within "
+              f"{RUN_TIMEOUT_S:.0f}s and was not priced")
+        ok_overall = False
     return 0 if ok_overall else 1
 
 
