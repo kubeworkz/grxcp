@@ -38,7 +38,7 @@ set -euo pipefail
 
 GRXGPU=""
 TOOLDIR="${TOOLDIR:-$HOME/tools}"
-XLEN=64
+XLEN=""        # --xlen; empty takes the width of the kernel library it links
 OUT=""
 SRC=""
 CONFIGS=""
@@ -76,6 +76,18 @@ OUT="${OUT:-${SRC%.*}.vxbin}"
 
 GRXGPU="$(cd "$GRXGPU" && pwd)"
 BUILD="$GRXGPU/build"
+
+# The built kernel library is the ground truth for the width: a sysroot
+# configured with --xlen 32 holds ELF32 objects, and linking them at 64 fails
+# with "target emulation elf32-littleriscv does not match elf64-littleriscv".
+# --xlen still overrides this.
+if [[ -z "$XLEN" ]]; then
+  XLEN=64
+  lib="$BUILD/sw/kernel/libvortex2.a"
+  if [[ -f "$lib" ]] && ! readelf -h "$lib" 2>/dev/null | grep ELF64 >/dev/null; then
+    XLEN=32
+  fi
+fi
 LLVM="$TOOLDIR/llvm-vortex"
 RVT="$TOOLDIR/riscv${XLEN}-gnu-toolchain"
 LIBC="$TOOLDIR/libc${XLEN}"

@@ -97,11 +97,28 @@ const char* kind_name(uint32_t kind) {
 //
 // The .vxbin footer carries kernel entry points only, so the anchor's address
 // has to come from the sibling ELF that ci/build_kernel.sh leaves beside it.
-// Just enough ELF64-LE to walk the symbol table; anything unexpected is a
-// "not found" rather than an error, because the honest fallback (report the
+// Just enough ELF32/ELF64-LE to walk the symbol table; anything unexpected is
+// a "not found" rather than an error, because the honest fallback (report the
 // module as uninstrumented) is better than refusing to run.
+//
+// The kernel ELF is 32 or 64 bit depending on the sysroot's XLEN, and both are
+// little-endian, so the walk below is the same for both.
 
 #pragma pack(push, 1)
+struct Elf32Header {
+  uint8_t  ident[16];
+  uint16_t type, machine;
+  uint32_t version, entry, phoff, shoff, flags;
+  uint16_t ehsize, phentsize, phnum, shentsize, shnum, shstrndx;
+};
+struct Elf32Section {
+  uint32_t name, type, flags, addr, offset, size, link, info, addralign, entsize;
+};
+struct Elf32Sym {
+  uint32_t name, value, size;
+  uint8_t  info, other;
+  uint16_t shndx;
+};
 struct Elf64Header {
   uint8_t  ident[16];
   uint16_t type, machine;
@@ -137,38 +154,57 @@ bool read_file(const char* path, std::vector<uint8_t>* out) {
   return got == out->size();
 }
 
-bool elf_symbol_value(const std::vector<uint8_t>& elf, const char* want,
-                      uint64_t* out_value) {
-  if (elf.size() < sizeof(Elf64Header)) return false;
-  Elf64Header eh{};
+template <typename Header, typename Section, typename Sym>
+bool elf_symbol_value_class(const std::vector<uint8_t>& elf, const char* want,
+                            uint64_t* out_value) {
+  if (elf.size() < sizeof(Header)) return false;
+  Header eh{};
   std::memcpy(&eh, elf.data(), sizeof(eh));
-  if (std::memcmp(eh.ident, "\x7f" "ELF", 4) != 0) return false;
-  if (eh.ident[4] != 2 || eh.ident[5] != 1) return false;   // ELF64, LE
-  if (eh.shentsize != sizeof(Elf64Section))  return false;
-  if (eh.shoff + (uint64_t)eh.shnum * eh.shentsize > elf.size()) return false;
+  if (eh.shentsize != sizeof(Section)) return false;
+  if ((uint64_t)eh.shoff + (uint64_t)eh.shnum * eh.shentsize > elf.size())
+    return false;
 
   for (uint16_t i = 0; i < eh.shnum; ++i) {
-    Elf64Section sh{};
+    Section sh{};
     std::memcpy(&sh, elf.data() + eh.shoff + (uint64_t)i * eh.shentsize, sizeof(sh));
     if (sh.type != 2 /*SHT_SYMTAB*/) continue;
-    if (sh.entsize != sizeof(Elf64Sym) || sh.link >= eh.shnum) continue;
+    if (sh.entsize != sizeof(Sym) || sh.link >= eh.shnum) continue;
 
-    Elf64Section str{};
+    Section str{};
     std::memcpy(&str, elf.data() + eh.shoff + (uint64_t)sh.link * eh.shentsize,
                 sizeof(str));
-    if (sh.offset + sh.size > elf.size() || str.offset + str.size > elf.size())
+    if ((uint64_t)sh.offset + sh.size > elf.size() ||
+        (uint64_t)str.offset + str.size > elf.size())
       continue;
 
-    const uint64_t n = sh.size / sizeof(Elf64Sym);
+    const uint64_t n = sh.size / sizeof(Sym);
     for (uint64_t k = 0; k < n; ++k) {
-      Elf64Sym sym{};
-      std::memcpy(&sym, elf.data() + sh.offset + k * sizeof(Elf64Sym), sizeof(sym));
+      Sym sym{};
+      std::memcpy(&sym, elf.data() + sh.offset + k * sizeof(Sym), sizeof(sym));
       if (sym.name == 0 || sym.name >= str.size) continue;
       const char* name = (const char*)elf.data() + str.offset + sym.name;
-      if (std::strcmp(name, want) == 0) { *out_value = sym.value; return true; }
+      if (std::strcmp(name, want) == 0) {
+        *out_value = (uint64_t)sym.value;
+        return true;
+      }
     }
   }
   return false;
+}
+
+bool elf_symbol_value(const std::vector<uint8_t>& elf, const char* want,
+                      uint64_t* out_value) {
+  if (elf.size() < 16) return false;
+  const uint8_t* id = elf.data();
+  if (std::memcmp(id, "\x7f" "ELF", 4) != 0) return false;
+  if (id[5] != 1) return false;                 // little-endian
+  if (id[4] == 2)
+    return elf_symbol_value_class<Elf64Header, Elf64Section, Elf64Sym>(
+        elf, want, out_value);
+  if (id[4] == 1)
+    return elf_symbol_value_class<Elf32Header, Elf32Section, Elf32Sym>(
+        elf, want, out_value);
+  return false;                                 // unknown ELF class
 }
 
 // ---------------------------------------------------------------------------
