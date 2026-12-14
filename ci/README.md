@@ -1105,20 +1105,27 @@ prevent. Both ablations were run and both fail the gate. It also loads a
 become "zero"; that check runs FIRST, because only one module can be resident at
 a time and touching the file's own kernels takes the slot.
 
-Five negative controls follow, one per documented limit, because a limit that is
-written down but not enforced is a bug with a paragraph attached. `grxcc` must
-REJECT a launch of a name that is not a `__global__`, a templated kernel, a
-kernel that is not at namespace scope, and two kernels sharing an unqualified
-name — the last because the device entry point comes from the unqualified name,
-so they would be one symbol on the device.
+Six controls follow, one per documented limit, because a limit that is written
+down but not enforced is a bug with a paragraph attached. `grxcc` must REJECT a
+launch of a name that is not a `__global__`, a templated kernel, a kernel that
+is not at namespace scope, and two kernels sharing an unqualified name — the
+last because the device entry point comes from the unqualified name, so they
+would be one symbol on the device.
 
-The fifth is the rv32 argument guard: a kernel with a `long` parameter must be
-refused *by the diagnostic that names the parameter*, not merely by a nonzero
-exit, because a compiler broken in some other way would pass the weaker check.
-No binary may be written. At rv64 the same file must still compile, since a
-`long` is the host's width there and refusing it would be the bug. This is the
-only control that builds the device half: the guard compares against the width
-of the image it just linked, so `--emit-only` never reaches it.
+The rv32 argument guard is checked three ways. A kernel with a `long`
+parameter, and one with a same-file alias of `long`, must each be refused *by
+the diagnostic that names the parameter* — and, for the alias, the type it
+resolves to, or the author is told to fix a parameter that already reads as
+`int`. Neither may leave a binary behind. At rv64 both files must compile,
+since a `long` is the host's width there and refusing it would be the bug.
+These are the only controls that build the device half: the guard compares
+against the width of the image it just linked, so `--emit-only` never reaches
+them.
+
+The sixth is the opposite failure, a refusal of working code. `Foo::T` is a
+member type, and a file-scope alias named `T` is a different type; a kernel
+taking `Foo::T` must build AND compute beside that alias, and the gate reads
+the value back rather than trusting the exit code.
 
 The **HOST MATRIX GATE** compiles a grxcc program's host pass for
 `riscv64-linux-gnu`, because GRX-G100 hangs off a GRX930 and that is a RISC-V

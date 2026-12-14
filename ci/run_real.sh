@@ -1156,9 +1156,9 @@ namespace a { __global__ void run(float* p) { p[0] = 1.0f; } }
 namespace b { __global__ void run(float* p) { p[0] = 2.0f; } }
 int main() { return 0; }'
 
-  # The fifth control, and the only one that cannot use --emit-only: the guard
-  # compares the host's `long` with the width of the image it has JUST LINKED,
-  # so the device half has to be built before the refusal can exist.
+  # The width controls, and the only ones that cannot use --emit-only: the
+  # guard compares the host's `long` with the width of the image it has JUST
+  # LINKED, so the device half has to be built before the refusal can exist.
   #
   # At rv32 the file must be refused BY THE DIAGNOSTIC, not merely exit
   # nonzero: a compiler that rejected it for an unrelated reason would pass an
@@ -1170,9 +1170,45 @@ int main() { return 0; }'
        | grep -q ELF64; then
     device_xlen=32
   fi
-  long_src="$BUILD/grxcc_negative_long.grx.cpp"
-  long_log="$BUILD/grxcc_negative_long.log"
-  printf '%s\n' '#include <grx/grx.h>
+  rv32_width_case() {
+    local what="$1" pattern="$2" body="$3" stem="$BUILD/grxcc_negative_$4"
+    printf '%s\n' "$body" > "$stem.grx.cpp"
+    rm -f "$stem"
+    local rc=0
+    "$BUILD/grxcc" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
+      --build-kernel "$ROOT/ci/build_kernel.sh" -I "$ROOT/include" \
+      "$stem.grx.cpp" "${OBJS[@]}" $LIBS -o "$stem" > "$stem.log" 2>&1 \
+      || rc=$?
+    if [[ $device_xlen -eq 32 ]]; then
+      if [[ $rc -ne 1 ]]; then
+        echo "FAILED: grxcc did not refuse $what at rv32 (exit $rc)."
+        tail -3 "$stem.log" | sed 's/^/        /'
+        exit 1
+      fi
+      if ! grep -qE "$pattern" "$stem.log"; then
+        echo "FAILED: grxcc refused $what, but not with the expected diagnostic:"
+        tail -3 "$stem.log" | sed 's/^/        /'
+        exit 1
+      fi
+      if [[ -e "$stem" ]]; then
+        echo "FAILED: grxcc refused $what and wrote a binary anyway."
+        exit 1
+      fi
+      echo "ok    grxcc rejects $what at rv32, by name, with no binary"
+    else
+      if [[ $rc -ne 0 ]]; then
+        echo "FAILED: grxcc refused $what at rv64, where it is legal:"
+        tail -3 "$stem.log" | sed 's/^/        /'
+        exit 1
+      fi
+      rm -f "$stem"
+      echo "ok    $what still compiles at rv64 (the guard is width-gated)"
+    fi
+  }
+
+  rv32_width_case "a long parameter" \
+    'parameter .long n. of kernel .sum. is a long-width type' \
+'#include <grx/grx.h>
 __global__ void sum(long n, float* out) {
   if (threadIdx.x == 0) out[0] = (float)n;
 }
@@ -1183,39 +1219,62 @@ int main() {
   grxDeviceSynchronize();
   grxFree(out);
   return 0;
-}' > "$long_src"
-  rm -f "$BUILD/grxcc_negative_long"
-  rc=0
+}' long
+
+  # The same width written through a name. A `long` is no narrower for being
+  # called `i64`, and the diagnostic has to say what the name resolved to, or
+  # the author is told to fix a parameter that already looks like `int`.
+  rv32_width_case "a same-file alias of long" \
+    'parameter .i64 n. of kernel .sum. is a long-width type .it resolves to .long' \
+'#include <grx/grx.h>
+typedef long i64;
+__global__ void sum(i64 n, float* out) {
+  if (threadIdx.x == 0) out[0] = (float)n;
+}
+int main() {
+  float* out = nullptr;
+  grxMalloc((void**)&out, 4);
+  sum<<<1, 1>>>(7, out);
+  grxDeviceSynchronize();
+  grxFree(out);
+  return 0;
+}' alias
+
+  # And the false refusal those rules produced once: `Foo::T` is a member
+  # type, not the file-scope `T` that happens to share its name. A build-only
+  # check would miss a wrong value, so this one RUNS and reads the result back.
+  printf '%s\n' '#include <grx/grx.h>
+#include <cstdio>
+typedef long T;
+struct Foo { typedef int T; };
+__global__ void member_type(Foo::T n, float* out) {
+  if (threadIdx.x == 0) out[0] = (float)n;
+}
+int main() {
+  float* out = nullptr;
+  if (grxMalloc((void**)&out, 4) != grxSuccess) return 77;
+  grxMemset(out, 0, 4);
+  member_type<<<1, 1>>>(6, out);
+  grxDeviceSynchronize();
+  float v = 0.0f;
+  grxMemcpy(&v, out, 4, grxMemcpyDefault);
+  grxFree(out);
+  std::printf("member_type %.1f\n", v);
+  return v == 6.0f ? 0 : 1;
+}' > "$BUILD/grxcc_member_type.grx.cpp"
+  rm -f "$BUILD/grxcc_member_type"
   "$BUILD/grxcc" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
     --build-kernel "$ROOT/ci/build_kernel.sh" -I "$ROOT/include" \
-    "$long_src" "${OBJS[@]}" $LIBS -o "$BUILD/grxcc_negative_long" \
-    > "$long_log" 2>&1 || rc=$?
-  if [[ $device_xlen -eq 32 ]]; then
-    if [[ $rc -ne 1 ]]; then
-      echo "FAILED: grxcc did not refuse a long parameter at rv32 (exit $rc)."
-      tail -3 "$long_log" | sed 's/^/        /'
-      exit 1
-    fi
-    if ! grep -qE 'parameter .long n. of kernel .sum. is a long-width type' \
-         "$long_log"; then
-      echo "FAILED: grxcc refused the file, but not with the long-width diagnostic:"
-      tail -3 "$long_log" | sed 's/^/        /'
-      exit 1
-    fi
-    if [[ -e "$BUILD/grxcc_negative_long" ]]; then
-      echo "FAILED: grxcc refused the file and wrote a binary anyway."
-      exit 1
-    fi
-    echo "ok    grxcc rejects a long parameter at rv32, by name, with no binary"
-  else
-    if [[ $rc -ne 0 ]]; then
-      echo "FAILED: grxcc refused a long parameter at rv64, where it is legal:"
-      tail -3 "$long_log" | sed 's/^/        /'
-      exit 1
-    fi
-    rm -f "$BUILD/grxcc_negative_long"
-    echo "ok    a long parameter still compiles at rv64 (the guard is width-gated)"
-  fi
+    "$BUILD/grxcc_member_type.grx.cpp" "${OBJS[@]}" $LIBS \
+    -o "$BUILD/grxcc_member_type" >/dev/null
+  rc=0
+  "$BUILD/grxcc_member_type" || rc=$?
+  case $rc in
+    0) echo "ok    a qualified member type compiles and computes (Foo::T beside a file-scope T)" ;;
+    77) echo "SKIPPED: no device for the qualified-member-type control." ;;
+    *) echo "FAILED: the qualified-member-type control exited $rc."
+       exit 1 ;;
+  esac
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
