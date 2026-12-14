@@ -447,6 +447,19 @@ attributes test loads that module — then the Phase 4 gate. The dependencies ar
 gates; the setup and the tool builds always run. A name that is not a gate is
 an error that says so, not a run that does nothing.
 
+The prerequisite is the section that builds the MODULE, not the one that builds
+the object file. A library with no `.vxbin` does not fail: it prints "no device
+kernels; skipping" and the gate passes having done nothing, which is how
+`--only sgemm_crossover` once exited 0. For the same reason `--only perf` runs
+the four bench sections that write `perf_block_rb.json`, `perf_gemm.json`,
+`perf_gemv.json` and `perf_attn.json` before it compares them.
+
+A prerequisite's own verdict still counts. `--only perf` runs the Phase 3 gate
+for its `perf_gemm.json`, and that gate is red on rv32 for the documented
+reason, so the run exits 1 after the perf comparison has printed. The deferred
+verdicts are reported and re-raised even when `--only` skipped the report
+section that used to carry them.
+
 **The Phase 0 exit gate is a tier-2 result**, and it passes on `simx`. `rtlsim`
 additionally needs Verilator and the `hw/dpi` sources, so it is not yet part of
 this script.

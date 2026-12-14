@@ -101,24 +101,35 @@ gate_known() {
 # deliberately short: it is only the cross-section dependencies, not the common
 # setup, which always runs.
 gate_prereqs() {
+  # Two kinds of artifact are passed between sections: the library object
+  # files, and the .vxbin modules the libraries LOAD at call time. A gate that
+  # links grxblas.o but runs without a module does not fail -- the library
+  # says "no device kernels; skipping" and the gate passes having done
+  # nothing -- so the module's section is the prerequisite, not the object's.
+  #
+  # grxdnn is that section for every library gate after it: it builds
+  # grxlibs_kernels.vxbin, the image both libraries try FIRST, so a gate run
+  # alone measures the same binary a full pass does. The grxblas section's
+  # grxblas_kernels.vxbin is the fallback, and it is a different image -- the
+  # wide-tile sweep reports a different number against it.
   case "$1" in
     phase4)                             echo phase1 ;;
     grxblas)                            echo grxblas_build ;;
-    wakeword)                           echo grxblas_build ;;
-    sgemm_rb)                           echo grxblas_build ;;
+    wakeword)                           echo grxdnn ;;
+    sgemm_rb)                           echo grxdnn ;;
     grxdnn)                             echo grxblas_build ;;
     gelu)                               echo grxdnn ;;
     attention_lib)                      echo grxdnn ;;
     phase6)                             echo grxdnn ;;
-    sgemm_crossover)                    echo grxblas_build ;;
-    block_cycles)                       echo grxblas_build ;;
-    block_sgemm)                        echo grxblas_build ;;
-    cross_library)                      echo grxdnn ;;
-    kernel_loops)                       echo grxblas_build ;;
-    phase3)                             echo grxblas_build ;;
-    sgemv)                              echo grxblas_build ;;
+    sgemm_crossover)                    echo grxdnn ;;
+    block_cycles)                       echo grxdnn ;;
+    block_sgemm)                        echo block_cycles ;;
+    cross_library)                      echo grxblas grxdnn ;;
+    kernel_loops)                       echo grxdnn ;;
+    phase3)                             echo grxdnn ;;
+    sgemv)                              echo grxdnn ;;
     attention_stages)                   echo grxdnn ;;
-    perf)                               echo grxblas_build ;;
+    perf)                               echo block_cycles phase3 sgemv attention_stages ;;
   esac
 }
 
@@ -133,7 +144,9 @@ gate_wanted() {
     [[ " ${seen[*]-} " == *" $k "* ]] && continue
     seen+=("$k")
     [[ "$k" == "$1" ]] && return 0
-    while read -r p; do [[ -n "$p" ]] && want+=("$p"); done < <(gate_prereqs "$k")
+    # Word splitting is the point: gate_prereqs prints one or more names on a
+    # line, and a line read whole would name a gate that does not exist.
+    for p in $(gate_prereqs "$k"); do want+=("$p"); done
   done
   return 1
 }
@@ -1587,10 +1600,18 @@ if gate_wanted conformance; then
 echo
 echo "==> conformance report against the real device"
 "$BUILD/grx-conform" | tail -14
+fi
 
+# The deferred verdicts belong to the gates that set them, not to the report
+# section above, so they sit outside its guard: the report only runs in a full
+# pass, and --only perf exists to read the PERF BASELINE verdict -- inside the
+# guard, a red gate would leave the script exiting 0.
 echo
+scope="tier 2"
+if [[ -n "$ONLY" ]]; then scope="gate $ONLY"; fi
+
 if [[ "${PHASE3_FAILED:-0}" -ne 0 ]]; then
-  echo "tier 2 FAILED on $DRIVER: the PHASE 3 EXIT GATE above is red."
+  echo "$scope FAILED on $DRIVER: the PHASE 3 EXIT GATE above is red."
   echo
   echo "It is red because the SIMT kernel it is measured against got faster,"
   echo "not because the tensor path regressed -- the bench prints both ratios."
@@ -1601,7 +1622,7 @@ if [[ "${PHASE3_FAILED:-0}" -ne 0 ]]; then
 fi
 
 if [[ "${PERF_FAILED:-0}" -ne 0 ]]; then
-  echo "tier 2 FAILED on $DRIVER: the PERF BASELINE GATE above is red."
+  echo "$scope FAILED on $DRIVER: the PERF BASELINE GATE above is red."
   echo "Everything after it was still run, deliberately, so that a cycle count"
   echo "moving cannot hide a wrong answer. Root-cause the delta, or regenerate"
   echo "with ci/check_perf.py --results $BUILD --regenerate and put the baseline"
@@ -1610,8 +1631,7 @@ if [[ "${PERF_FAILED:-0}" -ne 0 ]]; then
 fi
 
 if [[ "${PHASE3_FAILED:-0}" -ne 0 || "${PERF_FAILED:-0}" -ne 0 ]]; then
-  echo "tier 2 FAILED on $DRIVER."
+  echo "$scope FAILED on $DRIVER."
   exit 1
 fi
-echo "tier 2 passed on $DRIVER"
-fi
+echo "$scope passed on $DRIVER"
