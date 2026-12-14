@@ -2547,10 +2547,12 @@ never comes.
 
 One dump settles the state, because it reads the thread list, every thread's
 stack and the command processor's queue from one process, and reads them twice,
-one second apart. The run was one of twelve parallel block-graph runs beside
-four CPU hogs on six CPUs. All twelve processes were still alive at 30 seconds;
-eleven advanced between the two reads, and this one did not. The process held
-**four threads**, one of them the watchdog that took the dump:
+one second apart. `ci/stall_watchdog.c` takes it and
+`ci/symbolize_stall_dump.py` resolves the stacks. The run was one of twelve
+parallel block-graph runs beside four CPU hogs on six CPUs. All twelve
+processes were still alive at 30 seconds; eleven advanced between the two
+reads, and this one did not. The process held **four threads**, one of them the
+watchdog that took the dump:
 
 ```
 thread  stack, first read -> second read

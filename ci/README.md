@@ -748,6 +748,13 @@ reported as one: a stalled run used to hold the whole sweep, and the stall is a
 launch the device never finishes (`cuda_mapping.md` 7.48), not the price of a
 row. A run that cannot finish now costs one row rather than the gate.
 
+The dump behind that gap comes from `ci/stall_watchdog.c`: an `LD_PRELOAD` that
+signals every thread of a run, records each stack and reads the command
+processor's queue from the same process, then repeats the read a second later
+so a stalled run can be told from a slow one. `ci/symbolize_stall_dump.py`
+resolves the stacks against the maps the dump writes. Build and run lines are
+in the file header.
+
 That gate exists because this pair of questions was once answered differently
 and the difference was believed. The isolated sweep said blocking wins at
 attention's 8×8×8 batch-2 shape by 1.39×; the block profile said shipping that
