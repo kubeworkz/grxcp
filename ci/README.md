@@ -1184,6 +1184,16 @@ reporting a pass over work that never ran. The grxBLAS gate behaves the same
 way: no kernels built means it exits 77 (skip), because "nobody compiled it"
 must not read as "the GEMM is broken".
 
+The **SHOWCASE GATE** records every item in `tools/showcase/workload.json` on
+each backend the sysroot can open, builds a bundle with a `manifest.json` of
+digests, and validates it. It requires every sample to pass, re-runs one sample
+to prove the recorder reproduces its own record, and plants a wrong cycle count
+in a copy of the bundle to prove validation fails. A backend the sysroot cannot
+open is skipped by name. `tools/showcase/publish.sh` publishes a validated
+bundle to the `showcase` branch; a bundle that does not validate is never
+published, and a bundle whose manifest says the tree was dirty is refused
+unless `--allow-dirty` is given.
+
 ## Configuration provenance
 
 A GRX-G100 sysroot is built for a *particular machine*. `VX_config.toml` is the

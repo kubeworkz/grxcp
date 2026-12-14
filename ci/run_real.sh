@@ -43,7 +43,7 @@ GATE_KEYS=(phase0 unit e2e phase1 warp cg prof sanitize tensor
            grxblas_build grxblas wakeword sgemm_rb grxdnn gelu attention_lib
            phase6 sgemm_crossover block_cycles block_sgemm cross_library
            kernel_loops phase3 sgemv attention_stages perf phase4 host_matrix
-           samples conformance)
+           samples showcase conformance)
 GATE_TITLES=(
   "PHASE 0 GATE: grx-smi on a real $DRIVER device"
   "unit tests on a real $DRIVER device"
@@ -80,6 +80,7 @@ GATE_TITLES=(
   "PHASE 4 GATE: grxcc compiles one file with <<<>>> and it runs"
   "HOST MATRIX GATE: grxcc targets a host that is not this one"
   "CUDA SAMPLES GATE: eleven CUDA programs, compiled unmodified"
+  "SHOWCASE GATE: the workload recorded on simx and rtlsim, and a bundle that validates"
   "conformance report against the real device"
 )
 
@@ -1598,6 +1599,104 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 
   if [[ $samples_failed -ne 0 ]]; then
     echo "FAILED: $samples_failed CUDA sample(s)"
+    exit 1
+  fi
+else
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+fi
+fi
+
+if gate_wanted showcase; then
+echo
+echo "==> SHOWCASE GATE: the workload recorded on simx and rtlsim, and a bundle that validates"
+# Phase S1. Every item in tools/showcase/workload.json is recorded on each
+# backend this sysroot can open, bundled with a manifest of digests, and
+# validated. A bundle is published only after this gate passes; see
+# tools/showcase/publish.sh. The control at the end plants a wrong cycle count
+# and updates the manifest digest, so validation has to catch the record's own
+# disagreement with its trace -- a validator nobody has watched fail is not a
+# validator.
+if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
+  SHOWCASE_ROOT="$BUILD/showcase"
+  rm -rf "$SHOWCASE_ROOT"
+  mkdir -p "$SHOWCASE_ROOT"
+  SHOWCASE_ITEMS="$(python3 - "$ROOT/tools/showcase/workload.json" <<'PY'
+import json, sys
+print(" ".join(item["name"] for item in json.load(open(sys.argv[1]))["items"]))
+PY
+)"
+  showcase_failed=0
+  showcase_backends=0
+  for backend in simx rtlsim; do
+    if ! VORTEX_DRIVER="$backend" "$BUILD/grx-smi" --json >/dev/null 2>&1; then
+      echo "  SKIPPED $backend: this sysroot has no $backend backend."
+      continue
+    fi
+    showcase_backends=$((showcase_backends + 1))
+    rec="$SHOWCASE_ROOT/$backend/records"
+    mkdir -p "$rec"
+    echo "  --- $backend"
+    for item in $SHOWCASE_ITEMS; do
+      log="$SHOWCASE_ROOT/$backend.$item.log"
+      if ! "$ROOT/tools/showcase/record.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
+           --backend "$backend" --out "$rec" --build "$BUILD/showcase-tools" "$item" \
+           > "$log" 2>&1; then
+        echo "  FAIL  $backend/$item did not record:"
+        tail -5 "$log" | sed 's/^/        /'
+        showcase_failed=1
+        break
+      fi
+      echo "  ok    $backend/$item recorded"
+    done
+    if [[ $showcase_failed -ne 0 ]]; then break; fi
+    bundle="$SHOWCASE_ROOT/$backend/bundle"
+    if ! python3 "$ROOT/tools/showcase/bundle.py" build --records "$rec" \
+         --out "$bundle" --backend "$backend"; then
+      echo "  FAIL  $backend bundle did not build"
+      showcase_failed=1
+      break
+    fi
+    if ! python3 "$ROOT/tools/showcase/bundle.py" validate --bundle "$bundle"; then
+      echo "  FAIL  $backend bundle did not validate"
+      showcase_failed=1
+      break
+    fi
+    if ! "$ROOT/tools/showcase/check.py" "$rec/01_vector_add.json" \
+         --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" --build "$BUILD/showcase-tools"; then
+      echo "  FAIL  $backend/01_vector_add did not reproduce its record"
+      showcase_failed=1
+      break
+    fi
+    control="$SHOWCASE_ROOT/$backend/control"
+    rm -rf "$control"
+    cp -r "$bundle" "$control"
+    python3 - "$control" <<'PY'
+import hashlib, json, pathlib, sys
+bundle = pathlib.Path(sys.argv[1])
+manifest = json.loads((bundle / "manifest.json").read_text())
+entry = manifest["items"][0]
+record_path = bundle / entry["record"]
+record = json.loads(record_path.read_text())
+if record["launches"]:
+    record["launches"][0]["cycles"] = 1
+else:
+    record["result"]["stdout"] = "planted"
+record_path.write_text(json.dumps(record, indent=2) + "\n")
+entry["record_sha256"] = hashlib.sha256(record_path.read_bytes()).hexdigest()
+(bundle / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+PY
+    if python3 "$ROOT/tools/showcase/bundle.py" validate --bundle "$control" \
+         > "$SHOWCASE_ROOT/$backend.control.log" 2>&1; then
+      echo "  FAIL  $backend control: a planted wrong number validated"
+      showcase_failed=1
+      break
+    fi
+    echo "  ok    $backend control: a planted wrong number fails validation"
+  done
+  if [[ $showcase_backends -eq 0 ]]; then
+    skip_gate "SKIPPED: no showcase backend is available in this sysroot."
+  elif [[ $showcase_failed -ne 0 ]]; then
+    echo "FAILED: the showcase gate is red."
     exit 1
   fi
 else

@@ -139,10 +139,61 @@ sample itself says the time is reported, not claimed.
 
 `--static` stops after the static checks, for a machine with no toolchain.
 
+## The bundle
+
+`tools/showcase/bundle.py` turns a directory of records into a bundle: the
+records and traces, plus a `manifest.json` with the backend, the build SHA, the
+`grxcc` digest, the sysroot version and toolchain, and a digest for every file.
+The SHOWCASE GATE in `ci/run_real.sh` builds one bundle per backend it can open,
+validates it, and re-runs one sample. Validation requires every sample to pass,
+the sanitizer run to find its planted bug, and the library run to be recorded;
+the library's own verdict is the bench's, and it is red on this sysroot by
+design.
+
+```sh
+python3 tools/showcase/bundle.py build --records build-showcase/records \
+    --out build-showcase/bundle --backend simx
+python3 tools/showcase/bundle.py validate --bundle build-showcase/bundle
+```
+
+## Publishing
+
+`tools/showcase/publish.sh` validates each bundle again, then replaces the
+`showcase` branch with one commit holding `<backend>/` for every bundle, a
+top-level `manifest.json` naming the backends, and a README. A bundle that does
+not validate is never published. A bundle whose manifest says `build.dirty` is
+true is refused: a dirty record is not reproducible from its source commit.
+`--allow-dirty` overrides the refusal for a private test branch, and the branch
+README then says the record is not reproducible.
+
+```sh
+bash tools/showcase/publish.sh --bundle build-real/showcase/simx/bundle
+```
+
+The branch is force-pushed, the same rule as the PTA web module: the branch is
+generated, not edited.
+
+### Publishing a clean replacement
+
+The public branch needs a bundle from a clean tracked tree. Commit or restore
+every tracked change first; untracked build output does not make a record dirty,
+because `record.sh` checks tracked files only.
+
+```sh
+git status --porcelain --untracked-files=no   # must print nothing
+GRXGPU=<path> TOOLDIR=<path> bash ci/run_real.sh --only showcase
+python3 -c 'import json; print(json.load(open("build-real/showcase/simx/bundle/manifest.json"))["build"]["dirty"])'
+bash tools/showcase/publish.sh --bundle build-real/showcase/simx/bundle
+```
+
+The third command must print `False`. If it prints `True`, the tree is still
+dirty; do not publish. Pass every available backend bundle to publish both.
+
 ## What the checker does not prove
 
 - It does not prove the record came from an unmodified tree: `build.dirty`
-  reports the tree state, and a dirty record says so.
+  reports the tree state. `publish.sh` refuses a dirty bundle by default, so
+  the public branch does not carry one.
 - It does not compare against another build. A record from another commit is
   checked statically or not at all; cycles are only comparable within one
   build, as the plan's S0 risk says.

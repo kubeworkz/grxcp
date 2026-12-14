@@ -1,0 +1,40 @@
+# showcase.yml -- record the showcase workload and publish a passing bundle.
+#
+# The gate needs an installed GRX-G100 sysroot and the device toolchain, so it
+# runs on a self-hosted runner that has them. The runner must export
+# VORTEX_PATH, GRXGPU and TOOLDIR. A bundle that fails validation is never
+# published: tools/showcase/publish.sh validates again before it pushes.
+#
+# Manual only: the job records the whole workload and replaces the showcase
+# branch, so it is not something to run on every push.
+name: Showcase
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write         # push the showcase branch
+
+concurrency:
+  group: showcase
+  cancel-in-progress: false
+
+jobs:
+  showcase:
+    runs-on: [self-hosted, grxgpu]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Record the workload and validate the bundles
+        run: bash ci/run_real.sh --only showcase
+
+      - name: Publish the passing bundles
+        run: |
+          set -eu
+          args=()
+          for bundle in build-real/showcase/*/bundle; do
+            [ -d "$bundle" ] && args+=(--bundle "$bundle")
+          done
+          [ ${#args[@]} -gt 0 ] || { echo "no bundle to publish" >&2; exit 1; }
+          bash tools/showcase/publish.sh "${args[@]}"
