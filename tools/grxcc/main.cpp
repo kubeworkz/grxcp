@@ -1165,9 +1165,44 @@ std::string emit_smem_struct(const Kernel& k) {
   return s;
 }
 
-std::string emit_args_struct(const Kernel& k) {
+// `size_t` and `ssize_t` have to be told apart by their boundary, not by
+// substring: "ssize_t" contains "size_t" and must not narrow twice.
+bool mentions_size_t(const std::string& decl) {
+  const std::string t = "size_t";
+  for (size_t pos = decl.find(t); pos != std::string::npos;
+       pos = decl.find(t, pos + t.size())) {
+    const bool left = pos == 0 || !ident_char(decl[pos - 1]);
+    const size_t end = pos + t.size();
+    const bool right = end == decl.size() || !ident_char(decl[end]);
+    if (left && right) return true;
+  }
+  return false;
+}
+
+// The argument struct. The DEVICE pass gets the declarations as written, so
+// the offsets the kernel reads are the device compiler's. The HOST pass gets
+// the same names with the members a 32-bit device would see, selected by the
+// macro grxcc sets on that compile once it knows the image it linked.
+//
+// Emitting the host struct from the source declarations alone is right only
+// where host and device widths agree. At rv32 they do not: `float*` is eight
+// bytes on the host and four on the device, so the descriptor said offset 0
+// size 8 while the kernel read offset 4 -- and the launch packed a blob the
+// kernel could not parse. A pointer or a size_t becomes a uint32_t member
+// here, which shifts every offset after it into place.
+//
+// `#ifdef` rather than two structs because the host source is generated before
+// the device image exists; the macro is what carries the width back to it.
+std::string emit_args_struct(const Kernel& k, bool host_pass) {
   std::string s = "struct " + args_struct_name(k) + " {\n";
-  for (const Param& p : k.params) s += "  " + p.decl + ";\n";
+  for (const Param& p : k.params) {
+    if (host_pass && (p.is_pointer || mentions_size_t(p.decl))) {
+      s += "#ifdef __GRX_DEVICE_32__\n  uint32_t " + p.name +
+           ";\n#else\n  " + p.decl + ";\n#endif\n";
+    } else {
+      s += "  " + p.decl + ";\n";
+    }
+  }
   if (k.params.empty()) s += "  char __grx_empty;\n";
   s += "};\n";
   return s;
@@ -1178,7 +1213,7 @@ std::string emit_args_struct(const Kernel& k) {
 // comment for why the wrapper is not optional.
 std::string emit_device_kernel(const Kernel& k, const std::string& body) {
   const std::string st = args_struct_name(k);
-  std::string s = emit_args_struct(k);
+  std::string s = emit_args_struct(k, false);
   s += emit_smem_struct(k);
   const std::string rewritten =
       k.shared.empty() ? body
@@ -1202,7 +1237,7 @@ std::string emit_device_kernel(const Kernel& k, const std::string& body) {
 
 // The host pass: the same signature, a body that packs and launches.
 std::string emit_host_stub(const Kernel& k) {
-  std::string s = emit_args_struct(k);
+  std::string s = emit_args_struct(k, true);
   // The same static-shared struct the device pass declares. The host does not
   // use its members -- it needs its SIZE, for the descriptor -- and getting
   // that from one declaration compiled twice is the same discipline the
@@ -1529,7 +1564,7 @@ int32_t count_registers(
 // make grxcc depend on a particular objcopy's section naming; a byte array
 // works with any host compiler, which is what a driver should prefer.
 std::string emit_fatbin_array(const std::string& vxbin, const std::string& symbol,
-                              uint32_t required_isa) {
+                              uint32_t required_isa, uint32_t xlen) {
   grx_fatbin_header h{};
   h.magic       = GRX_FATBIN_MAGIC;
   h.version     = GRX_FATBIN_VERSION;
@@ -1537,7 +1572,7 @@ std::string emit_fatbin_array(const std::string& vxbin, const std::string& symbo
 
   grx_fatbin_entry e{};
   e.kind         = GRX_IMAGE_VXBIN;
-  e.xlen         = 64;
+  e.xlen         = xlen;
   e.required_isa = required_isa;
   e.offset       = sizeof(h) + sizeof(e);
   e.size         = vxbin.size();
@@ -1820,6 +1855,7 @@ int main(int argc, char** argv) {
   // Prepending rather than requiring the user to include them: generated code
   // should not impose includes the author did not write.
   host_src = "#include <grx/grx.h>\n#include <grx/grx_abi.h>\n"
+             "#include <stdint.h>\n"
              "#include <grx/grx_launch_shim.h>\n"
              "namespace grx { namespace shim {\n"
              "inline grxError_t push(dim3_t g, dim3_t b, size_t s, grxStream_t st) {\n"
@@ -1889,6 +1925,8 @@ int main(int argc, char** argv) {
   // kernels this file's code calls are registered by the file that defines
   // them.
   const bool has_device_half = !relocated.kernels.empty();
+  // Set below, from the class of the image the device compile just linked.
+  bool device_is_32 = false;
   if (has_device_half && grxgpu.empty()) {
     std::fprintf(stderr,
                  "grxcc: --grxgpu <path> is required for the device compile "
@@ -2003,11 +2041,19 @@ int main(int argc, char** argv) {
             if (nl == std::string::npos) nl = text.size();
             const std::string line = text.substr(pos, nl - pos);
             pos = nl + 1;
-            if (line.size() < 20) continue;
             const size_t sp = line.rfind(' ');
             if (sp == std::string::npos || line.substr(sp + 1) != v.name) continue;
-            v.vma  = std::strtoull(line.c_str(), nullptr, 16);
-            v.size = (uint32_t)std::strtoull(line.c_str() + 17, nullptr, 16);
+            // Fields, not columns: llvm-nm prints the address as eight hex
+            // digits on a 32-bit image and sixteen on a 64-bit one, so a size
+            // read at a fixed offset is a size read out of the wrong column at
+            // one of the two widths.
+            const size_t first = line.find(' ');
+            if (first == std::string::npos) continue;
+            const size_t second = line.find(' ', first + 1);
+            if (second == std::string::npos || second >= sp) continue;
+            v.vma  = std::strtoull(line.substr(0, first).c_str(), nullptr, 16);
+            v.size = (uint32_t)std::strtoull(
+                line.substr(first + 1, second - first - 1).c_str(), nullptr, 16);
             break;
           }
           if (v.vma == 0)
@@ -2021,6 +2067,25 @@ int main(int argc, char** argv) {
     }
   }
 
+  // The width of the image that was just linked, from its own ELF header. Read
+  // rather than assumed, so the host pass cannot disagree with the binary it
+  // registers; build_kernel.sh takes the same fact from the same class of
+  // artifact for the kernel library.
+  if (has_device_half) {
+    const std::string built = vxbin_path.substr(0, vxbin_path.size() - 6) + ".elf";
+    unsigned char eh[5] = {0};
+    if (std::FILE* f = std::fopen(built.c_str(), "rb")) {
+      const bool got = std::fread(eh, 1, sizeof(eh), f) == sizeof(eh);
+      std::fclose(f);
+      device_is_32 = got && eh[0] == 0x7f && eh[1] == 'E' && eh[2] == 'L' &&
+                     eh[3] == 'F' && eh[4] == 1;   // ELFCLASS32
+    } else {
+      std::fprintf(stderr,
+                   "grxcc: no %s, so 64-bit kernel arguments are assumed\n",
+                   built.c_str());
+    }
+  }
+
   // ---- 3. fat binary + registration ----------------------------------------
   if (has_device_half) {
     std::string vxbin;
@@ -2029,7 +2094,8 @@ int main(int argc, char** argv) {
                    vxbin_path.c_str());
       return 1;
     }
-    host_src += emit_fatbin_array(vxbin, "__grx_fatbin_data", 0);
+    host_src += emit_fatbin_array(vxbin, "__grx_fatbin_data", 0,
+                                  device_is_32 ? 32 : 64);
     host_src += emit_registration(relocated.kernels, device_vars,
                                   "__grx_fatbin_data");
     if (!write_file(host_path, host_src)) {
@@ -2044,6 +2110,9 @@ int main(int argc, char** argv) {
     std::vector<std::string> cmd = {cxx ? cxx : "g++", "-std=c++17"};
     for (const std::string& inc : includes) cmd.push_back("-I" + inc);
     for (const std::string& f : extra_host)  cmd.push_back(f);
+    // The width of the image that was just linked decides the host-side
+    // argument layout; see emit_args_struct.
+    if (device_is_32) cmd.push_back("-D__GRX_DEVICE_32__=1");
     if (compile_only) cmd.push_back("-c");
     cmd.push_back(host_path);
     cmd.push_back("-o");
