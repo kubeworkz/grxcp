@@ -715,16 +715,17 @@ that decides what ships.
 
 It was 405 seconds until the bench learned `--only-shape`. A flipped call
 belongs to exactly one sequence length, so running the other one computed a
-column of zeros — 73 runs of two shapes where 38 runs of one say the same thing.
-It is also better isolation: each flip is now priced against a baseline of its
-own configuration, so the untouched shape cannot contribute anything at all.
+column of zeros: 73 runs of two shapes, where the 38 runs of one shape that
+replaced them took about 95 seconds. It is also better isolation: each flip is
+now priced against a baseline of its own configuration, so the untouched
+shape cannot contribute anything at all.
 
-Those gates are why tier 2 takes about **eight minutes** rather than the five it
-took before the kernel family grew. That is a real cost and it is stated rather
-than hidden: five kernels measured against each other in isolation and in place
-is what a tuning claim needs, and the alternative — measuring a subset and
-inferring the rest — is exactly the shortcut that produced the rule this one
-replaced.
+Those gates are why tier 2 is long rather than the five minutes it took before
+the kernel family grew: the block sweep alone now takes **375 seconds** of it.
+That is a real cost and it is stated rather than hidden: five kernels measured
+against each other in isolation and in place is what a tuning claim needs, and
+the alternative — measuring a subset and inferring the rest — is exactly the
+shortcut that produced the rule this one replaced.
 
 Two details that are not incidental. Every flip is **confirmed against the
 trace**: asking for a kernel is not the same as getting one, and a floor in the
