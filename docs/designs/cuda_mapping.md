@@ -2671,7 +2671,8 @@ simulator is alive in the memory model.
 
 - **Blocks:** the block-cycle sweep and any long run on simx. It is reported,
   not hidden: `ci/sweep_block_sgemm.py` bounds each run at 120 seconds and
-  prints `failed: no answer in 120s, not priced`.
+  prints `failed: no answer in 120s, not priced`. A flip that stops at the
+  bound leaves a stall dump, and the sweep prints its path.
 - **Fix:** two parts. In the simulator, find why the launch is never declared
   finished while its simulator thread runs the memory model: the dump puts the
   command processor in `WaitDrain` on `vortex_busy()` and the simulator in the
