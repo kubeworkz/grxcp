@@ -62,8 +62,10 @@ without a diagnostic:
 - an alias declared inside a class, a struct or a function body;
 - an alias made by a macro, such as `#define i64 long` — grxcc does not run
   the preprocessor, so the parameter still says `i64`;
-- a name that two namespaces define differently, used unqualified from a third
-  scope. A qualified use is fine when the file has one alias by that name.
+- a type named through a class or another namespace, such as `Foo::T`. A name
+  written after `::` is matched against the alias's own namespace, never by
+  its last part, so `Foo::T` stays as written even when a file-scope `T`
+  exists — and those are different types.
 
 Use the type itself at the parameter, or an alias the same file declares, when
 the argument is a `long` or hides a pointer.

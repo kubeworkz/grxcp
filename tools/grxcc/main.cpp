@@ -587,24 +587,33 @@ std::vector<TypeAlias> find_type_aliases(const std::string& src) {
 // that only matches in some unrelated namespace is taken when the file holds
 // exactly one alias by that name -- that is what `ns::alias` written inside
 // another namespace reaches -- and left alone when two would be a guess.
-const TypeAlias* find_alias(const std::string& name, const std::string& scope,
+// An unqualified name is looked up the way C++ does: the kernel's namespace,
+// then each enclosing one, then file scope. A name written after `::` is
+// matched against the alias's OWN namespace and nothing else, so `Foo::T`
+// cannot resolve through a file-scope `T` -- they are different types, and
+// reading one as the other refused working code. `::T` means file scope, so it
+// matches only a file-scope alias.
+const TypeAlias* find_alias(const std::string& name, bool absolute,
+                            bool qualified, const std::string& scope,
                             const std::vector<TypeAlias>& aliases) {
+  if (absolute) {
+    for (const TypeAlias& a : aliases)
+      if (a.scope + a.name == name) return &a;
+    return nullptr;
+  }
   std::string prefix = scope;
   for (;;) {
-    for (const TypeAlias& a : aliases)
-      if (a.name == name && a.scope == prefix) return &a;
+    for (const TypeAlias& a : aliases) {
+      if (qualified ? (a.scope + a.name == prefix + name)
+                    : (a.name == name && a.scope == prefix))
+        return &a;
+    }
     if (prefix.empty()) break;
     const std::string up = prefix.substr(0, prefix.size() - 2);
     const size_t cut = up.rfind("::");
     prefix = (cut == std::string::npos) ? std::string() : up.substr(0, cut + 2);
   }
-  const TypeAlias* only = nullptr;
-  for (const TypeAlias& a : aliases) {
-    if (a.name != name) continue;
-    if (only) return nullptr;
-    only = &a;
-  }
-  return only;
+  return nullptr;
 }
 
 // Replace alias names with their targets until nothing changes. The depth cap
@@ -619,12 +628,40 @@ std::string expand_aliases(const std::string& type, const std::string& scope,
       if (!ident_char(cur[i])) { out += cur[i++]; continue; }
       size_t j = i;
       while (j < cur.size() && ident_char(cur[j])) ++j;
-      const std::string tok = cur.substr(i, j - i);
-      if (const TypeAlias* a = find_alias(tok, scope, aliases)) {
+      std::string tok = cur.substr(i, j - i);
+
+      // Take every following `::name` with it: a qualified type is looked up
+      // whole, not by its last part.
+      bool qualified = false;
+      for (;;) {
+        size_t k = j;
+        while (k < cur.size() && std::isspace((unsigned char)cur[k])) ++k;
+        if (k + 1 >= cur.size() || cur[k] != ':' || cur[k + 1] != ':') break;
+        k += 2;
+        while (k < cur.size() && std::isspace((unsigned char)cur[k])) ++k;
+        if (k >= cur.size() || !ident_char(cur[k])) break;
+        size_t e = k;
+        while (e < cur.size() && ident_char(cur[e])) ++e;
+        tok += "::" + cur.substr(k, e - k);
+        qualified = true;
+        j = e;
+      }
+
+      // A leading `::` means file scope, whatever namespace the kernel is in.
+      bool absolute = false;
+      {
+        size_t b = i;
+        while (b > 0 && std::isspace((unsigned char)cur[b - 1])) --b;
+        if (b >= 2 && cur[b - 1] == ':' && cur[b - 2] == ':')
+          absolute = (b < 3) || !ident_char(cur[b - 3]);
+      }
+
+      if (const TypeAlias* a = find_alias(tok, absolute, qualified, scope,
+                                          aliases)) {
         out += a->target;
         changed = true;
       } else {
-        out += tok;
+        out += cur.substr(i, j - i);
       }
       i = j;
     }
