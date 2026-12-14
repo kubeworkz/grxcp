@@ -460,6 +460,11 @@ reason, so the run exits 1 after the perf comparison has printed. The deferred
 verdicts are reported and re-raised even when `--only` skipped the report
 section that used to carry them.
 
+A gate whose section skips — no toolchain, no tensor unit, or `GRXCP_RUN_M2`
+unset — ends with `gate NAME SKIPPED on simx`, not a pass. The skip message
+itself is unchanged; only the final line stops claiming work that did not
+happen.
+
 **The Phase 0 exit gate is a tier-2 result**, and it passes on `simx`. `rtlsim`
 additionally needs Verilator and the `hw/dpi` sources, so it is not yet part of
 this script.

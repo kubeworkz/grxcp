@@ -151,6 +151,15 @@ gate_wanted() {
   return 1
 }
 
+# A section that skips its whole gate says so through here, so the final line
+# cannot call a gate that did nothing a pass. A sub-check that skips inside a
+# gate that ran keeps its plain echo: the gate did its work.
+GATE_SKIPPED=0
+skip_gate() {
+  GATE_SKIPPED=1
+  echo "$@"
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --driver)  DRIVER="$2"; shift 2 ;;
@@ -251,7 +260,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     "$BUILD/vecadd" "$BUILD/vecadd.vxbin" "$n" | tail -1
   done
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
   echo "         Install it with ci/install_toolchain.sh, then rebuild the"
   echo "         GRX-G100 kernel library: make -C <grxgpu>/build/sw/kernel"
 fi
@@ -261,7 +270,7 @@ if gate_wanted warp; then
 echo
 echo "==> WARP GATE: shuffle and vote against CUDA semantics"
 if [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 else
   "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
     "$ROOT/tests/kernels/warp/kernel.cpp" -o "$BUILD/warp.vxbin" >/dev/null
@@ -287,7 +296,7 @@ echo "==> CG GATE: cooperative groups, up to and including the grid barrier"
 # would publish long before either read and the test would pass with or
 # without a barrier.
 if [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 else
   "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
     "$ROOT/tests/kernels/cg/kernel.cpp" -o "$BUILD/cg.vxbin" >/dev/null
@@ -314,7 +323,7 @@ echo "==> PROF GATE: a Perfetto trace, and counters that respond to the work"
 # same kernel runs at three sizes and the device cycle count has to climb. It
 # is the same discipline the cycle gate applies to grx::cycle_probe.
 if [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 else
   [[ -f "$BUILD/vecadd.vxbin" ]] || \
     "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
@@ -415,7 +424,7 @@ echo "==> SANITIZE GATE: planted memory bugs, found and located to the line"
 # kernel with the bug removed must come back clean, and the same bug in an
 # UNINSTRUMENTED build must be reported as unchecked rather than as clean.
 if [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 else
   SAN_SRC="$ROOT/tests/kernels/sanitize/kernel.cpp"
   "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" --sanitize \
@@ -481,11 +490,11 @@ echo "==> TENSOR GATE: one WMMA tile, checked exactly against a CPU reference"
 # for a device without a tensor unit, so attempting the build on one would be a
 # hard error rather than a skip.
 if ! "$BUILD/grx-smi" 2>/dev/null | grep -q 'capabilities.*tensor'; then
-  echo "SKIPPED: this device reports no tensor unit."
+  skip_gate "SKIPPED: this device reports no tensor unit."
   echo "         Rebuild the sysroot with ci/build_sysroot.sh --configs"
   echo "         \"-DVX_CFG_EXT_TCU_ENABLE\" to exercise it."
 elif [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 else
   "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
     "$ROOT/tests/kernels/wmma/kernel.cpp" -o "$BUILD/wmma.vxbin" >/dev/null
@@ -515,7 +524,7 @@ if "$BUILD/grx-smi" 2>/dev/null | grep -q 'capabilities.*tensor' &&
   $CXX "${OBJS[@]}" "$BUILD/tcu_repro_main.o" $LIBS -o "$BUILD/tcu_repro"
   "$BUILD/tcu_repro" "$BUILD/tcu_repro.vxbin" || true
 else
-  echo "SKIPPED: no tensor unit or no device toolchain."
+  skip_gate "SKIPPED: no tensor unit or no device toolchain."
 fi
 fi
 
@@ -540,7 +549,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/stream_overlap" "$BUILD/stream_overlap.vxbin" 5000 6 || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -563,7 +572,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/barrier_repro" "$BUILD/barrier_repro.vxbin" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -571,7 +580,7 @@ if gate_wanted cycles; then
 echo
 echo "==> CYCLE GATE: does the device cycle probe measure work"
 if [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 else
   "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
     "$ROOT/tests/kernels/cycles/kernel.cpp" -o "$BUILD/cycles.vxbin" >/dev/null
@@ -588,11 +597,11 @@ if gate_wanted dxa; then
 echo
 echo "==> DXA GATE: an asynchronous tile copy, checked element for element"
 if ! "$BUILD/grx-smi" 2>/dev/null | grep -q 'capabilities.*async-copy'; then
-  echo "SKIPPED: this device reports no DMA engine."
+  skip_gate "SKIPPED: this device reports no DMA engine."
   echo "         Rebuild the sysroot with ci/build_sysroot.sh --configs"
   echo "         \"-DVX_CFG_EXT_DXA_ENABLE\" to exercise it."
 elif [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 else
   "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
     "$ROOT/tests/kernels/dxa/kernel.cpp" -o "$BUILD/dxa.vxbin" >/dev/null
@@ -621,9 +630,9 @@ echo "==> TEXTURE GATE: grx::tex2D against PyTorch's grid_sample"
 # is checked against a from-specification reference instead, labelled as the
 # weaker check it is.
 if [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 elif [[ ! -f "$ROOT/tests/kernels/texture/texture_ref.bin" ]]; then
-  echo "SKIPPED: no reference. Run tests/kernels/texture/texture_ref.py"
+  skip_gate "SKIPPED: no reference. Run tests/kernels/texture/texture_ref.py"
   echo "         (needs PyTorch) to regenerate it."
 else
   "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
@@ -669,7 +678,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
   done
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -684,11 +693,11 @@ echo "==> WAKE-WORD M2: fp16 DS-CNN, im2col + GemmEx + SIMT depthwise"
 # The test writes build-real/wake-word-m2: E2 accuracy and E3 latency. Its
 # latency is SIMX HOST WALL-CLOCK and says so; G2 still needs the board.
 if [[ "${GRXCP_RUN_M2:-0}" != "1" ]]; then
-  echo "SKIPPED: set GRXCP_RUN_M2=1; simx takes tens of minutes for the accuracy split."
+  skip_gate "SKIPPED: set GRXCP_RUN_M2=1; simx takes tens of minutes for the accuracy split."
 elif ! "$BUILD/grx-smi" 2>/dev/null | grep -q 'capabilities.*tensor'; then
-  echo "SKIPPED: this device reports no tensor unit."
+  skip_gate "SKIPPED: this device reports no tensor unit."
 elif [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 else
   "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" --slot 1 \
     "$ROOT/tests/libs/wake_word_m2_kernels.cpp" \
@@ -744,7 +753,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/test_grxblas_rb" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -776,7 +785,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/test_grxdnn" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -803,7 +812,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/test_grxdnn_gelu" "$ROOT/tests/libs/gelu_ref.bin" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -831,7 +840,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/test_grxdnn_attn" "$ROOT/tests/libs/attention_ref.bin" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -859,7 +868,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/test_grxdnn_block" "$ROOT/tests/libs/block_ref.bin" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -890,7 +899,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/sgemm_sweep" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -932,7 +941,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   fi
   grep -E "TOTAL" "$BUILD/block_naive.log" | sed 's/^/     /' || true
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -968,7 +977,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" && -x "$BUILD/block_cycles" ]]; 
         --json "$BUILD/block_sgemm_flips.json" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
-  echo "SKIPPED: needs --grxgpu <path>, a device toolchain in $TOOLDIR,"
+  skip_gate "SKIPPED: needs --grxgpu <path>, a device toolchain in $TOOLDIR,"
   echo "         and the block bench the section above builds."
 fi
 fi
@@ -1097,7 +1106,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     fi
   fi
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -1126,7 +1135,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     --vxbin "$BUILD/grxlibs_kernels.vxbin" \
     --objdump "$TOOLDIR/llvm-vortex/bin/llvm-objdump" || exit $?
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -1158,7 +1167,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/sgemm_bench" --out "$BUILD/perf_gemm.json" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || PHASE3_FAILED=1
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -1184,7 +1193,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/sgemv_bench" --out "$BUILD/perf_gemv.json" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -1236,7 +1245,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$BUILD/attn_tiles_bench" --out "$BUILD/perf_attn_tiles.json" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -1265,7 +1274,7 @@ PERF_FAILED=0
 if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   python3 "$ROOT/ci/check_perf.py" --results "$BUILD" || PERF_FAILED=1
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
   echo "         The comparator's own logic is checked in tier 1, which needs"
   echo "         no device: ci/build_mock.sh runs check_perf.py --self-test."
 fi
@@ -1472,7 +1481,7 @@ int main() {
        exit 1 ;;
   esac
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -1493,9 +1502,9 @@ echo "==> HOST MATRIX GATE: grxcc targets a host that is not this one"
 # qemu-user, and a planted __builtin_ia32_rdtsc was watched failing there.
 HOST_TRIPLE_ALT="${HOST_TRIPLE_ALT:-riscv64-linux-gnu}"
 if [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 elif ! command -v "$HOST_TRIPLE_ALT-g++" >/dev/null 2>&1; then
-  echo "SKIPPED: no $HOST_TRIPLE_ALT-g++ (Debian/Ubuntu: g++-$HOST_TRIPLE_ALT)."
+  skip_gate "SKIPPED: no $HOST_TRIPLE_ALT-g++ (Debian/Ubuntu: g++-$HOST_TRIPLE_ALT)."
 else
   CXX="$HOST_TRIPLE_ALT-g++" "$BUILD/grxcc" \
     --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
@@ -1592,7 +1601,7 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     exit 1
   fi
 else
-  echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
 fi
 
@@ -1634,4 +1643,8 @@ if [[ "${PHASE3_FAILED:-0}" -ne 0 || "${PERF_FAILED:-0}" -ne 0 ]]; then
   echo "$scope FAILED on $DRIVER."
   exit 1
 fi
-echo "$scope passed on $DRIVER"
+if [[ -n "$ONLY" && "$GATE_SKIPPED" -ne 0 ]]; then
+  echo "gate $ONLY SKIPPED on $DRIVER"
+else
+  echo "$scope passed on $DRIVER"
+fi
