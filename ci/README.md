@@ -431,6 +431,22 @@ runs the unit tests that do not need a device binary, and translates a CUDA
 source with grxify then compiles, links and runs it. `$VORTEX_DRIVER` selects
 the backend and defaults to `simx`.
 
+`--list` prints the gates by name. `--only NAME` runs that gate and the gates
+that leave the artifacts it reads, and skips every other one — a full run stops
+at the first failure, which is right for a pass, but it makes each later gate
+unreachable while the failure stands. On an rv32 sysroot the run stops at the
+wide-tile gate, so:
+
+```sh
+./ci/run_real.sh --only phase4 --grxgpu ../grxgpu --tooldir $HOME/tools
+```
+
+runs the common setup, then the Phase 1 gate that leaves `.vxbin` — the Phase 4
+attributes test loads that module — then the Phase 4 gate. The dependencies are
+`gate_prereqs` in the script, and they cover only artifacts passed between
+gates; the setup and the tool builds always run. A name that is not a gate is
+an error that says so, not a run that does nothing.
+
 **The Phase 0 exit gate is a tier-2 result**, and it passes on `simx`. `rtlsim`
 additionally needs Verilator and the `hw/dpi` sources, so it is not yet part of
 this script.

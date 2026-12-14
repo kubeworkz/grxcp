@@ -14,10 +14,17 @@
 # device cycles, which is the baseline the tuned kernel has to beat.
 #
 #   export VORTEX_PATH=<sysroot>          # see ci/build_sysroot.sh
-#   ./ci/run_real.sh [--driver simx] [--grxgpu <path>] [--tooldir <path>]
+#   ./ci/run_real.sh [--driver simx] [--grxgpu <path>] [--tooldir <path>] \
+#                    [--only <gate> | --list]
 #
 # Without --grxgpu and a toolchain the kernel gate is skipped and said so
 # explicitly, rather than quietly reporting a pass over work that never ran.
+#
+# --only NAME runs one gate and the gates that leave the artifacts it reads;
+# --list prints the names. A full run stops at the first failure, which is
+# right for a pass but wrong for a contributor working on a later gate -- on an
+# rv32 sysroot the run stops at the wide-tile gate, and every gate after it has
+# to be reachable on its own.
 
 set -euo pipefail
 
@@ -26,15 +33,126 @@ BUILD="$ROOT/build-real"
 DRIVER="${VORTEX_DRIVER:-simx}"
 GRXGPU="${GRXGPU:-}"
 TOOLDIR="${TOOLDIR:-$HOME/tools}"
+ONLY=""
+
+# The gates, in file order. Each is a section of this script wrapped in
+# `if gate_wanted <key>; then`, so a full run executes every one and --only
+# skips the rest instead of stopping at them.
+GATE_KEYS=(phase0 unit e2e phase1 warp cg prof sanitize tensor
+           tensor_second_cta streams_overlap barrier cycles dxa texture
+           grxblas_build grxblas wakeword sgemm_rb grxdnn gelu attention_lib
+           phase6 sgemm_crossover block_cycles block_sgemm cross_library
+           kernel_loops phase3 sgemv attention_stages perf phase4 host_matrix
+           samples conformance)
+GATE_TITLES=(
+  "PHASE 0 GATE: grx-smi on a real $DRIVER device"
+  "unit tests on a real $DRIVER device"
+  "end-to-end: a CUDA source, translated, compiled, linked, run on $DRIVER"
+  "PHASE 1 GATE: compile a kernel, run it, check the arithmetic"
+  "WARP GATE: shuffle and vote against CUDA semantics"
+  "CG GATE: cooperative groups, up to and including the grid barrier"
+  "PROF GATE: a Perfetto trace, and counters that respond to the work"
+  "SANITIZE GATE: planted memory bugs, found and located to the line"
+  "TENSOR GATE: one WMMA tile, checked exactly against a CPU reference"
+  "WATCH: is the tensor unit still deadlocking on a second CTA"
+  "WATCH: do two streams overlap yet"
+  "BARRIER GATE: is __syncthreads() still surviving divergence"
+  "CYCLE GATE: does the device cycle probe measure work"
+  "DXA GATE: an asynchronous tile copy, checked element for element"
+  "TEXTURE GATE: grx::tex2D against PyTorch's grid_sample"
+  "grxBLAS: library builds"
+  "GRXBLAS GATES: level 1, level 2, sgemm and GemmEx vs a CPU reference"
+  "WAKE-WORD M2: fp16 DS-CNN, im2col + GemmEx + SIMT depthwise"
+  "SGEMM_RB GATE: the register-blocked kernel against the reference one"
+  "grxDNN GATE: softmax and layer norm vs a CPU reference"
+  "GELU GATE: two forms against PyTorch, and the device's own erf and tanh"
+  "ATTENTION GATE: grxdnnAttentionForward against PyTorch"
+  "PHASE 6 EXIT GATE: a transformer block, end to end, against PyTorch"
+  "SGEMM CROSSOVER GATE: is the kernel-selection rule still right"
+  "BLOCK CYCLES: where a transformer block's cycles actually go"
+  "BLOCK SGEMM IN SITU: is the kernel rule right where the GEMMs live"
+  "CROSS-LIBRARY GATE: grxBLAS and grxDNN in one process"
+  "KERNEL LOOP GATE: the shape of what actually shipped"
+  "PHASE 3 EXIT GATE: scalar against tensor, in device cycles"
+  "SGEMV COST: both traversals, in device cycles"
+  "ATTENTION, ONE LAUNCH AT A TIME: what the largest stage is made of"
+  "PERF BASELINE GATE: measured cycles against ci/perf/baselines/"
+  "PHASE 4 GATE: grxcc compiles one file with <<<>>> and it runs"
+  "HOST MATRIX GATE: grxcc targets a host that is not this one"
+  "CUDA SAMPLES GATE: eleven CUDA programs, compiled unmodified"
+  "conformance report against the real device"
+)
+
+list_gates() {
+  local i
+  for i in "${!GATE_KEYS[@]}"; do
+    printf '  %-18s %s\n' "${GATE_KEYS[$i]}" "${GATE_TITLES[$i]}"
+  done
+}
+
+gate_known() {
+  local k
+  for k in "${GATE_KEYS[@]}"; do [[ "$k" == "$1" ]] && return 0; done
+  return 1
+}
+
+# A gate that only READS an artifact must name the gate that writes it, or
+# --only would run it against a tree that never built the thing. The list is
+# deliberately short: it is only the cross-section dependencies, not the common
+# setup, which always runs.
+gate_prereqs() {
+  case "$1" in
+    phase4)                             echo phase1 ;;
+    grxblas)                            echo grxblas_build ;;
+    wakeword)                           echo grxblas_build ;;
+    sgemm_rb)                           echo grxblas_build ;;
+    grxdnn)                             echo grxblas_build ;;
+    gelu)                               echo grxdnn ;;
+    attention_lib)                      echo grxdnn ;;
+    phase6)                             echo grxdnn ;;
+    sgemm_crossover)                    echo grxblas_build ;;
+    block_cycles)                       echo grxblas_build ;;
+    block_sgemm)                        echo grxblas_build ;;
+    cross_library)                      echo grxdnn ;;
+    kernel_loops)                       echo grxblas_build ;;
+    phase3)                             echo grxblas_build ;;
+    sgemv)                              echo grxblas_build ;;
+    attention_stages)                   echo grxdnn ;;
+    perf)                               echo grxblas_build ;;
+  esac
+}
+
+# True when gate $1 should run: everything, unless --only named one, in which
+# case just that gate and what it needs, transitively.
+gate_wanted() {
+  [[ -z "$ONLY" ]] && return 0
+  local want=("$ONLY") seen=() k p
+  while [[ ${#want[@]} -gt 0 ]]; do
+    k="${want[0]}"
+    want=("${want[@]:1}")
+    [[ " ${seen[*]-} " == *" $k "* ]] && continue
+    seen+=("$k")
+    [[ "$k" == "$1" ]] && return 0
+    while read -r p; do [[ -n "$p" ]] && want+=("$p"); done < <(gate_prereqs "$k")
+  done
+  return 1
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --driver)  DRIVER="$2"; shift 2 ;;
     --grxgpu)  GRXGPU="$2"; shift 2 ;;
     --tooldir) TOOLDIR="$2"; shift 2 ;;
+    --only)    ONLY="$2"; shift 2 ;;
+    --list)    list_gates; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+
+if [[ -n "$ONLY" ]] && ! gate_known "$ONLY"; then
+  echo "error: no gate named '$ONLY'. --list prints the names." >&2
+  exit 2
+fi
 
 if [[ -z "${VORTEX_PATH:-}" || ! -f "$VORTEX_PATH/lib/pkgconfig/vortex-runtime.pc" ]]; then
   echo "error: VORTEX_PATH must point at an installed GRX-G100 sysroot." >&2
@@ -76,10 +194,13 @@ for tool in grx-sanitize grx-prof grxcc; do
   $CXX "$BUILD/$tool.o" -o "$BUILD/$tool"
 done
 
+if gate_wanted phase0; then
 echo
 echo "==> PHASE 0 GATE: grx-smi on a real $DRIVER device"
 "$BUILD/grx-smi"
+fi
 
+if gate_wanted unit; then
 echo "==> unit tests on a real $DRIVER device"
 # test_launch is excluded on purpose: it builds modules in the mock driver's
 # own image format, which the real loader has no reason to accept. Testing
@@ -90,7 +211,9 @@ for t in test_device_props test_memory test_stream_event; do
   printf -- "--- %s\n" "$t"
   "$BUILD/$t" | tail -3
 done
+fi
 
+if gate_wanted e2e; then
 echo
 echo "==> end-to-end: a CUDA source, translated, compiled, linked, run on $DRIVER"
 "$BUILD/grxify" "$ROOT/tests/conformance/portable_port.cu" \
@@ -98,7 +221,9 @@ echo "==> end-to-end: a CUDA source, translated, compiled, linked, run on $DRIVE
 $CXX $CXXFLAGS -c "$BUILD/portable_port.grx.cpp" -o "$BUILD/portable_port.o"
 $CXX "${OBJS[@]}" "$BUILD/portable_port.o" $LIBS -o "$BUILD/portable_port"
 "$BUILD/portable_port"
+fi
 
+if gate_wanted phase1; then
 echo
 echo "==> PHASE 1 GATE: compile a kernel, run it, check the arithmetic"
 if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
@@ -117,7 +242,9 @@ else
   echo "         Install it with ci/install_toolchain.sh, then rebuild the"
   echo "         GRX-G100 kernel library: make -C <grxgpu>/build/sw/kernel"
 fi
+fi
 
+if gate_wanted warp; then
 echo
 echo "==> WARP GATE: shuffle and vote against CUDA semantics"
 if [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
@@ -132,7 +259,9 @@ else
   "$BUILD/warp_gate" "$BUILD/warp.vxbin" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
+fi
 
+if gate_wanted cg; then
 echo
 echo "==> CG GATE: cooperative groups, up to and including the grid barrier"
 # thread_block, thread_block_tile at two widths, coalesced_group inside a
@@ -156,7 +285,9 @@ else
   "$BUILD/cg_gate" "$BUILD/cg.vxbin" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
+fi
 
+if gate_wanted prof; then
 echo
 echo "==> PROF GATE: a Perfetto trace, and counters that respond to the work"
 # The phase 2 exit gate asks that grx-prof "produces a Perfetto trace a human
@@ -259,7 +390,9 @@ PY
     cat "$BUILD/prof_none.log"; exit 1; }
   echo "  ok    an unprofiled run is reported as unprofiled"
 fi
+fi
 
+if gate_wanted sanitize; then
 echo
 echo "==> SANITIZE GATE: planted memory bugs, found and located to the line"
 # The phase 2 exit gate asks that grx-sanitize "detects a deliberately planted
@@ -325,7 +458,9 @@ else
   fi
   echo "  ok    uninstrumented   reported as unchecked, not as clean"
 fi
+fi
 
+if gate_wanted tensor; then
 echo
 echo "==> TENSOR GATE: one WMMA tile, checked exactly against a CPU reference"
 # Whether to run this is the runtime's call, not a guess from the config file:
@@ -348,7 +483,9 @@ else
   "$BUILD/wmma_gate" "$BUILD/wmma.vxbin" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
+fi
 
+if gate_wanted tensor_second_cta; then
 echo
 echo "==> WATCH: is the tensor unit still deadlocking on a second CTA"
 # A watch, not a gate: the defect is upstream, the workaround is in place, and
@@ -367,7 +504,9 @@ if "$BUILD/grx-smi" 2>/dev/null | grep -q 'capabilities.*tensor' &&
 else
   echo "SKIPPED: no tensor unit or no device toolchain."
 fi
+fi
 
+if gate_wanted streams_overlap; then
 echo
 echo "==> WATCH: do two streams overlap yet"
 # The whole of phase 5 is gated on "the driver serializes launches", which was a
@@ -390,7 +529,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted barrier; then
 echo
 echo "==> BARRIER GATE: is __syncthreads() still surviving divergence"
 # Half gate, half watch. guarded_good is GRXCP's convergent __syncthreads() and
@@ -411,7 +552,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted cycles; then
 echo
 echo "==> CYCLE GATE: does the device cycle probe measure work"
 if [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
@@ -426,7 +569,9 @@ else
   "$BUILD/cycles_gate" "$BUILD/cycles.vxbin" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
+fi
 
+if gate_wanted dxa; then
 echo
 echo "==> DXA GATE: an asynchronous tile copy, checked element for element"
 if ! "$BUILD/grx-smi" 2>/dev/null | grep -q 'capabilities.*async-copy'; then
@@ -445,7 +590,9 @@ else
   "$BUILD/dxa_gate" "$BUILD/dxa.vxbin" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
+fi
 
+if gate_wanted texture; then
 echo
 echo "==> TEXTURE GATE: grx::tex2D against PyTorch's grid_sample"
 # Phase 6's grx::tex<>, and it samples in SOFTWARE -- the TEX units are driven
@@ -476,11 +623,15 @@ else
         "$ROOT/tests/kernels/texture/texture_ref.bin" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
+fi
 
+if gate_wanted grxblas_build; then
 echo
 echo "==> grxBLAS: library builds"
 $CXX $CXXFLAGS -c "$ROOT/src/libs/grxblas/grxblas.cpp" -o "$BUILD/grxblas.o"
+fi
 
+if gate_wanted grxblas; then
 echo "==> GRXBLAS GATES: level 1, level 2, sgemm and GemmEx vs a CPU reference"
 if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   # One module with every kernel. Each .vxbin links at the same load address,
@@ -507,7 +658,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted wakeword; then
 echo
 echo "==> WAKE-WORD M2: fp16 DS-CNN, im2col + GemmEx + SIMT depthwise"
 # The kit's gate (docs/designs/wake_word_kit.md): standard and pointwise
@@ -553,7 +706,9 @@ else
     "$BUILD/test_wake_word_m2" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
+fi
 
+if gate_wanted sgemm_rb; then
 echo
 echo "==> SGEMM_RB GATE: the register-blocked kernel against the reference one"
 # The tuned sgemm is a SEPARATE entry point, not an edit of the reference, and
@@ -578,7 +733,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted grxdnn; then
 echo
 echo "==> grxDNN GATE: softmax and layer norm vs a CPU reference"
 # Row-wise reductions, one warp per row, checked against a host reference on
@@ -608,7 +765,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted gelu; then
 echo
 echo "==> GELU GATE: two forms against PyTorch, and the device's own erf and tanh"
 # The device build is -nostdlib, so grxDNN carries its own exp and builds erf
@@ -633,7 +792,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted attention_lib; then
 echo
 echo "==> ATTENTION GATE: grxdnnAttentionForward against PyTorch"
 # The last quarter of the phase 6 exit gate. Attention is where grxDNN's
@@ -659,7 +820,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted phase6; then
 echo
 echo "==> PHASE 6 EXIT GATE: a transformer block, end to end, against PyTorch"
 # The gate the phase is named for: attention + GEMM + layernorm + softmax, run
@@ -685,7 +848,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted sgemm_crossover; then
 echo
 echo "==> SGEMM CROSSOVER GATE: is the kernel-selection rule still right"
 # The rule that decides between the naive sgemm and the register-blocked one
@@ -714,7 +879,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted block_cycles; then
 echo
 echo "==> BLOCK CYCLES: where a transformer block's cycles actually go"
 # A REPORT, not a gate -- except its last section, which is a gate and the only
@@ -754,7 +921,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted block_sgemm; then
 echo
 echo "==> BLOCK SGEMM IN SITU: is the kernel rule right where the GEMMs live"
 # The sweep above measures GEMMs ALONE. This measures the same decision in the
@@ -789,7 +958,9 @@ else
   echo "SKIPPED: needs --grxgpu <path>, a device toolchain in $TOOLDIR,"
   echo "         and the block bench the section above builds."
 fi
+fi
 
+if gate_wanted cross_library; then
 echo
 echo "==> CROSS-LIBRARY GATE: grxBLAS and grxDNN in one process"
 # The claim: a program can call two GRXCP libraries and both find their kernels.
@@ -915,7 +1086,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted kernel_loops; then
 echo
 echo "==> KERNEL LOOP GATE: the shape of what actually shipped"
 # Every large finding in the tuning work was visible in this disassembly first,
@@ -942,7 +1115,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted phase3; then
 echo
 echo "==> PHASE 3 EXIT GATE: scalar against tensor, in device cycles"
 # THIS GATE IS CURRENTLY RED, ON PURPOSE, and its failure is DEFERRED to the end
@@ -972,7 +1147,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted sgemv; then
 echo
 echo "==> SGEMV COST: both traversals, in device cycles"
 # The hot-loop census named sgemv the most expensive SHIPPING kernel per unit of
@@ -996,7 +1173,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted attention_stages; then
 echo
 echo "==> ATTENTION, ONE LAUNCH AT A TIME: what the largest stage is made of"
 # block_cycles reports attention as ONE stage, because that is what a caller
@@ -1046,7 +1225,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted perf; then
 echo
 echo "==> PERF BASELINE GATE: measured cycles against ci/perf/baselines/"
 # AGENTS.md section 4 has always said a moved number means real cycles moved.
@@ -1075,7 +1256,9 @@ else
   echo "         The comparator's own logic is checked in tier 1, which needs"
   echo "         no device: ci/build_mock.sh runs check_perf.py --self-test."
 fi
+fi
 
+if gate_wanted phase4; then
 echo
 echo "==> PHASE 4 GATE: grxcc compiles one file with <<<>>> and it runs"
 # The claim under test is narrow and specific: a source file in the shape a
@@ -1278,7 +1461,9 @@ int main() {
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted host_matrix; then
 echo
 echo "==> HOST MATRIX GATE: grxcc targets a host that is not this one"
 # GRX-G100 hangs off a GRX930, which is a RISC-V64 SoC -- so the host half of a
@@ -1320,7 +1505,9 @@ else
       exit 1 ;;
   esac
 fi
+fi
 
+if gate_wanted samples; then
 echo
 echo "==> CUDA SAMPLES GATE: eleven CUDA programs, compiled unmodified"
 # The phase 4 exit gate's second claim. Every file in tests/cuda_samples is
@@ -1394,7 +1581,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
 else
   echo "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
 fi
+fi
 
+if gate_wanted conformance; then
 echo
 echo "==> conformance report against the real device"
 "$BUILD/grx-conform" | tail -14
@@ -1425,3 +1614,4 @@ if [[ "${PHASE3_FAILED:-0}" -ne 0 || "${PERF_FAILED:-0}" -ne 0 ]]; then
   exit 1
 fi
 echo "tier 2 passed on $DRIVER"
+fi
