@@ -233,6 +233,9 @@ def short(value):
 
 def rerun_check(record, record_path, args):
     require(args.grxgpu, "--grxgpu <path> is required unless --static is given")
+    with open(WORKLOAD, encoding="utf-8") as f:
+        items = {item["name"]: item for item in json.load(f)["items"]}
+    volatile = items[record["sample"]].get("stdout_volatile")
     require(os.environ.get("VORTEX_PATH"),
             "VORTEX_PATH must point at an installed GRX-G100 sysroot")
     env = os.environ.copy()
@@ -253,14 +256,28 @@ def rerun_check(record, record_path, args):
         fresh_path = pathlib.Path(tmp) / pathlib.Path(record_path).name
         with open(fresh_path, encoding="utf-8") as f:
             fresh = json.load(f)
+    def comparable(rec):
+        # A program that prints a host-clock duration cannot print the same
+        # number twice. The record keeps what it printed; only the comparison
+        # masks that span, and the workload entry says which span.
+        out = json.loads(json.dumps(rec))
+        if volatile:
+            out["result"]["stdout"] = re.sub(volatile, "<volatile>",
+                                             out["result"]["stdout"])
+            out["result"]["mark"] = re.sub(volatile, "<volatile>",
+                                           out["result"]["mark"])
+        return out
+
+    record_cmp, fresh_cmp = comparable(record), comparable(fresh)
     problems = []
     for key in RERUN_COMPARED:
-        for where, want, got in diff(record[key], fresh[key], key):
+        for where, want, got in diff(record_cmp[key], fresh_cmp[key], key):
             problems.append(f"{where}: record has {short(want)}, re-run has {short(got)}")
     if problems:
         raise CheckError("re-run disagrees with the record:\n" + "\n".join(
             f"        {p}" for p in problems))
-    print("  ok    re-run reproduces source, build, device, result and launches")
+    note = " (stdout compared with the elapsed time masked)" if volatile else ""
+    print("  ok    re-run reproduces source, build, device, result and launches" + note)
 
 
 def main():

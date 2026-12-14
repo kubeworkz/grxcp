@@ -29,6 +29,7 @@
       "name": "07_streams_events",
       "kind": "sample",
       "source": "tests/cuda_samples/07_streams_events.cu",
+      "stdout_volatile": "\\([0-9.]+ ms elapsed\\)",
       "title": "Streams and events"
     },
     {

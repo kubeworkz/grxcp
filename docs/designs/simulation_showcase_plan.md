@@ -1,6 +1,6 @@
 # Simulation showcase plan
 
-**Status:** Active plan. S0 is in progress on `simx`; phases S1 to S3 are not
+**Status:** Active plan. S0 is complete on `simx`; phases S1 to S3 are not
 started.
 **Companions:** [`grxcp_roadmap.md`](grxcp_roadmap.md),
 [`cuda_mapping.md`](cuda_mapping.md),
@@ -202,7 +202,7 @@ These follow AGENTS.md section 3, applied to a public page.
 
 | Phase | State |
 |---|---|
-| S0 workload and record format | six-sample workload fixed; sample 01, the library run and the sanitizer run recorded on `simx` |
+| S0 workload and record format | six-sample workload recorded on `simx`, with the library run and the sanitizer run |
 | S1 recorder, gate, publish | not started |
 | S2 the site renders the record | not started |
 | S3 live simulation | not started, and optional |

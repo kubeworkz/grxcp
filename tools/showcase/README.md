@@ -131,6 +131,12 @@ compares every field the run decides: `source`, `backend`, `build`, `grxcc`,
 digest are excluded, because both differ between two identical runs. A hand
 edit that rewrote a field and its cross-references still fails here.
 
+One sample prints a host-clock duration, which cannot repeat: `07_streams_events`
+ends with `(637.150 ms elapsed)`. Its workload entry names that span in
+`stdout_volatile`, and the re-run comparison masks the number in `stdout` and
+`mark` before comparing them. The record keeps the number the run printed. The
+sample itself says the time is reported, not claimed.
+
 `--static` stops after the static checks, for a machine with no toolchain.
 
 ## What the checker does not prove
