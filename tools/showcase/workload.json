@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "samples": [
+    {
+      "name": "01_vector_add",
+      "source": "tests/cuda_samples/01_vector_add.cu",
+      "title": "Vector add"
+    },
+    {
+      "name": "02_matrix_mul_shared",
+      "source": "tests/cuda_samples/02_matrix_mul_shared.cu",
+      "title": "Tiled matrix multiply in shared memory"
+    },
+    {
+      "name": "04_warp_shuffle_reduce",
+      "source": "tests/cuda_samples/04_warp_shuffle_reduce.cu",
+      "title": "Warp shuffle reduction"
+    },
+    {
+      "name": "05_transpose_shared",
+      "source": "tests/cuda_samples/05_transpose_shared.cu",
+      "title": "Coalesced transpose in shared memory"
+    },
+    {
+      "name": "07_streams_events",
+      "source": "tests/cuda_samples/07_streams_events.cu",
+      "title": "Streams and events"
+    },
+    {
+      "name": "10_cooperative_groups",
+      "source": "tests/cuda_samples/10_cooperative_groups.cu",
+      "title": "Cooperative groups reduction"
+    }
+  ]
+}

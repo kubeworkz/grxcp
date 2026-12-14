@@ -203,10 +203,11 @@ struct KernelBinding {
   uint32_t                max_threads_per_block = 0;
   bool                    has_layout  = false;
   int                     device      = 0;
-  // Provenance for grx-sanitize. These point into the owning ModuleState and
-  // are valid for as long as the module is loaded; a kernel reached through
-  // the host-stub registry leaves them empty, because a fat binary registered
-  // by a static initializer has no file the sanitizer could read symbols from.
+  // Provenance for the profiler and grx-sanitize. `name` points into the
+  // owning ModuleState, or into the registration for a host stub, and is valid
+  // for as long as the module is loaded. The two path fields stay empty for a
+  // kernel reached through the host-stub registry: a fat binary registered by
+  // a static initializer has no file the sanitizer could read symbols from.
   const char*             name        = "";
   const char*             module_path = "";
   const char*             module_elf  = "";

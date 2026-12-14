@@ -280,6 +280,7 @@ bool lookup_registration(const void* stub, int device, KernelBinding* out) {
     out->num_regs    = it->second.num_regs;
     out->max_threads_per_block = it->second.max_threads_per_block;
     out->has_layout  = it->second.has_layout;
+    out->name        = it->second.device_name.c_str();
   }
   return true;
 }
