@@ -33,6 +33,9 @@
 # -D NAME=VALUE passes a define to the kernel compile. It exists for the few
 # tests whose point is that two builds of one source differ, which cannot be
 # expressed with a runtime argument.
+#
+# --debug-prefix-map OLD=NEW rewrites a path prefix in the debug info, so a
+# source line in a report does not name the machine that built it. Repeatable.
 
 set -euo pipefail
 
@@ -48,6 +51,7 @@ SLOT=0
 SLOT_SIZE=$(( 1 << 20 ))
 EXTRA_INCLUDES=()
 EXTRA_DEFINES=()
+DEBUG_PREFIX_MAP=()
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -61,6 +65,7 @@ while [[ $# -gt 0 ]]; do
     --slot)    SLOT="$2"; shift 2 ;;
     -I)        EXTRA_INCLUDES+=("-I$2"); shift 2 ;;
     -D)        EXTRA_DEFINES+=("-D$2"); shift 2 ;;
+    --debug-prefix-map) DEBUG_PREFIX_MAP+=("$2"); shift 2 ;;
     -o)        OUT="$2"; shift 2 ;;
     -h|--help) sed -n '2,33p' "$0" | sed 's|^# \{0,1\}||'; exit 0 ;;
     *)         SRC="$1"; shift ;;
@@ -140,6 +145,11 @@ else
 fi
 STARTUP_ADDR=$(( MODULE_BASE + SLOT * SLOT_SIZE ))
 
+DEBUG_FLAGS=()
+for map in "${DEBUG_PREFIX_MAP[@]+"${DEBUG_PREFIX_MAP[@]}"}"; do
+  DEBUG_FLAGS+=("-fdebug-prefix-map=$map")
+done
+
 # Flags every device translation unit here shares, so the sanitizer runtime is
 # built for exactly the machine the kernel is built for.
 COMMON=(
@@ -156,6 +166,7 @@ COMMON=(
   "${EXTRA_INCLUDES[@]+"${EXTRA_INCLUDES[@]}"}"
   -DNDEBUG -D__VORTEX__ -DKMU_ENABLE $XCONFIGS
   "${EXTRA_DEFINES[@]+"${EXTRA_DEFINES[@]}"}"
+  "${DEBUG_FLAGS[@]+"${DEBUG_FLAGS[@]}"}"
 )
 
 # --sanitize: instrument the kernel for grx-sanitize.

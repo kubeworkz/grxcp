@@ -147,9 +147,11 @@ BIN="$BUILD/showcase_$NAME"
 echo "==> compiling $SRC ($KIND)" >&2
 case "$KIND" in
   sample)
-    "$BUILD/grxcc" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
-      --build-kernel "$ROOT/ci/build_kernel.sh" -I "$ROOT/include" \
-      "$SRC_ABS" "${OBJS[@]}" $LIBS -o "$BIN" > "$TMP/build.log" 2>&1 \
+    # Compiled from the repository root with the source's relative path, so
+    # the device ELF records a path that does not depend on the checkout.
+    ( cd "$ROOT" && "$BUILD/grxcc" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
+        --build-kernel "$ROOT/ci/build_kernel.sh" -I "$ROOT/include" \
+        "$SRC" "${OBJS[@]}" $LIBS -o "$BIN" ) > "$TMP/build.log" 2>&1 \
       || show_log "compiling $SRC"
     ;;
   library)
@@ -164,11 +166,16 @@ case "$KIND" in
       >> "$TMP/build.log" 2>&1 || show_log "linking $NAME"
     ;;
   sanitizer)
-    "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" --sanitize \
-      "$SRC_ABS" -o "$BUILD/showcase_$NAME.vxbin" > "$TMP/build.log" 2>&1 \
+    # Both sources are compiled from the repository root with relative paths:
+    # the sanitizer's report names the source line, and that path must not
+    # depend on where the checkout lives.
+    ( cd "$ROOT" && "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" \
+        --tooldir "$TOOLDIR" --sanitize --debug-prefix-map "$ROOT=" "$SRC" \
+        -o "$BUILD/showcase_$NAME.vxbin" ) > "$TMP/build.log" 2>&1 \
       || show_log "building the instrumented kernel"
-    $CXX $CXXFLAGS -I"$ROOT/$(dirname "$DRIVER")" -c "$ROOT/$DRIVER" \
-      -o "$TMP/item.o" >> "$TMP/build.log" 2>&1 || show_log "compiling $DRIVER"
+    ( cd "$ROOT" && $CXX $CXXFLAGS -I"$(dirname "$DRIVER")" -c "$DRIVER" \
+        -o "$TMP/item.o" ) >> "$TMP/build.log" 2>&1 \
+      || show_log "compiling $DRIVER"
     $CXX "${OBJS[@]}" "$TMP/item.o" $LIBS -o "$BIN" \
       >> "$TMP/build.log" 2>&1 || show_log "linking $NAME"
     ;;

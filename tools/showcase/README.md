@@ -45,7 +45,9 @@ tools/showcase/record.sh --grxgpu <path> --tooldir <path> \
 The recorder writes `<item>.json` and `<item>.trace.json` in the output
 directory. It compiles the runtime, `grxcc`, `grx-prof`, `grx-smi` and
 `grx-sanitize` into `build-showcase/` (or the directory given with `--build`),
-and rebuilds them whenever their sources change. Every item runs twice: once
+and rebuilds them whenever their sources change. Sample and sanitizer sources
+are compiled from the repository root with relative paths, so a record does not
+depend on where the checkout lives. Every item runs twice: once
 plainly, for its own stdout, stderr and exit code; once under `grx-prof`, for
 the trace and the per-launch cycles. The backend is `simx` by default;
 `--backend rtlsim` records on the other model.
