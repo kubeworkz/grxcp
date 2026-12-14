@@ -310,10 +310,6 @@ bool profile(grxblasHandle_t bh, grxdnnHandle_t dh, const Shape& sh,
   grxdnnAttentionWorkspaceSize(1, H, S, Dh, &ws_bytes);
   Buf ws(ws_bytes);
 
-  grxdnnSetCycleProbe(dh, (grxCycleSlot*)probe.dev, region_slots);
-  grxblasSetCycleProbe(bh, (grxCycleSlot*)probe.dev, region_slots);
-  probe.clear();
-
   // Resolve grxBLAS's one-time tensor-core shape query OUTSIDE capture, and do
   // it BEFORE the calibration so the calibration is the last thing before the
   // measured block -- the same ordering the baseline was recorded with. Under
@@ -332,6 +328,15 @@ bool profile(grxblasHandle_t bh, grxdnnHandle_t dh, const Shape& sh,
   grxdnnAttentionForward(dh, 1, H, S, Dh, q.f(), k.f(), v.f(),
                          GRXDNN_ATTN_MASK_CAUSAL, ws.p, ws_bytes, a.f());
   grxDeviceSynchronize();
+
+  // ATTACH THE PROBE ONLY NOW, AFTER THE WARM-UPS. The sweep prices a flip by
+  // the block total, so a warm-up call that carries the probe is traced as
+  // probed and priced against a block it cannot change -- it enters the sweep
+  // as a false zero or a small signed number from run-to-run noise. The probe
+  // goes on before the calibration, which is the first launch this run wants
+  // to measure.
+  grxdnnSetCycleProbe(dh, (grxCycleSlot*)probe.dev, region_slots);
+  grxblasSetCycleProbe(bh, (grxCycleSlot*)probe.dev, region_slots);
   probe.clear();
 
   // Calibrate the counter before trusting an absolute reading from it.
