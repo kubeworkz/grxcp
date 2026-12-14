@@ -196,11 +196,18 @@ __attribute__((noinline)) void check(uint64_t addr, uint32_t size, uint32_t flag
 // instruction or two past the access. The host subtracts one before
 // symbolizing, which is the same convention llvm-symbolizer expects for a
 // return address, so the reported line is the access, not the next statement.
+//
+// The parameter is uintptr_t, not uint64_t, because that is what clang's
+// sanitizer interface declares (uptr): 32 bits on an rv32 kernel. A uint64_t
+// signature would make the callee read a second argument register the caller
+// never wrote, so the address would carry garbage in its high word and every
+// check would judge an address no allocation covers.
 
 #define GRX_SAN_ACCESS(name, bytes, flags)                                   \
   extern "C" __attribute__((noinline, used))                                 \
-  void name(uint64_t addr) {                                                 \
-    check(addr, bytes, flags, (uint64_t)(uintptr_t)__builtin_return_address(0)); \
+  void name(uintptr_t addr) {                                                \
+    check((uint64_t)addr, bytes, flags,                                      \
+          (uint64_t)(uintptr_t)__builtin_return_address(0));                 \
   }
 
 GRX_SAN_ACCESS(__asan_load1,   1,  0)
@@ -217,13 +224,14 @@ GRX_SAN_ACCESS(__asan_store16, 16, GRX_SAN_FLAG_WRITE)
 #undef GRX_SAN_ACCESS
 
 extern "C" __attribute__((noinline, used))
-void __asan_loadN(uint64_t addr, uint64_t size) {
-  check(addr, (uint32_t)size, 0, (uint64_t)(uintptr_t)__builtin_return_address(0));
+void __asan_loadN(uintptr_t addr, uintptr_t size) {
+  check((uint64_t)addr, (uint32_t)size, 0,
+        (uint64_t)(uintptr_t)__builtin_return_address(0));
 }
 
 extern "C" __attribute__((noinline, used))
-void __asan_storeN(uint64_t addr, uint64_t size) {
-  check(addr, (uint32_t)size, GRX_SAN_FLAG_WRITE,
+void __asan_storeN(uintptr_t addr, uintptr_t size) {
+  check((uint64_t)addr, (uint32_t)size, GRX_SAN_FLAG_WRITE,
         (uint64_t)(uintptr_t)__builtin_return_address(0));
 }
 
@@ -231,12 +239,14 @@ void __asan_storeN(uint64_t addr, uint64_t size) {
 // the same check; the difference is only whether the compiler expects the
 // runtime to return, and this one always does.
 extern "C" __attribute__((noinline, used))
-void __asan_load4_noabort(uint64_t addr) {
-  check(addr, 4, 0, (uint64_t)(uintptr_t)__builtin_return_address(0));
+void __asan_load4_noabort(uintptr_t addr) {
+  check((uint64_t)addr, 4, 0,
+        (uint64_t)(uintptr_t)__builtin_return_address(0));
 }
 extern "C" __attribute__((noinline, used))
-void __asan_store4_noabort(uint64_t addr) {
-  check(addr, 4, GRX_SAN_FLAG_WRITE, (uint64_t)(uintptr_t)__builtin_return_address(0));
+void __asan_store4_noabort(uintptr_t addr) {
+  check((uint64_t)addr, 4, GRX_SAN_FLAG_WRITE,
+        (uint64_t)(uintptr_t)__builtin_return_address(0));
 }
 
 // Memory intrinsics. ASan rewrites memcpy/memset/memmove into these so the
