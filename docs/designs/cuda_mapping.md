@@ -2538,6 +2538,147 @@ PARTIAL for it.
   NPU's doorbell when a queue exists. The copy path already shows the shape.
 - **Owner:** GRXCP backend layer; the c930 NPU team supplies the DDR path.
 
+### 7.48 A command the command processor never retires hangs the host for ever — **CROSS-TEAM, open**
+
+A block-cycle sweep stalled, and the stall was first blamed on `sgemm_4x4` at
+S=16 call 6. It is neither that kernel nor that call. A launch is posted and the
+command processor never retires it, so the host waits for a completion that
+never comes.
+
+One dump settles the state, because it reads the thread list, every thread's
+stack and the command processor's queue from one process, and reads them twice,
+one second apart. The run was one of twelve parallel block-graph runs beside
+four CPU hogs on six CPUs. All twelve processes were still alive at 30 seconds;
+eleven advanced between the two reads, and this one did not. The process held
+**four threads**, one of them the watchdog that took the dump:
+
+```
+thread  stack, first read -> second read
+
+main    vx::Event::wait_value <- vx::Queue::finish <- vx_queue_finish
+        <- grxcp::sync_stream <- grxGraphLaunch <- main
+
+worker  vortex::CommandProcessor::tick_launch
+        -> vortex::CommandProcessor::tick_engine, through tick()
+        <- the register-read lambda of vx_dev_init
+        <- vx::Device::cp_submit_cl_ <- vx::Device::cp_submit_launch
+        <- the Queue::enqueue_launch lambda <- vx::Queue::worker_loop
+
+sim     Ramulator::HBM2::check_ready <- Ramulator::FRFCFS::get_best_request
+        <- Ramulator::GenericDRAMController::tick
+        <- Ramulator::GenericDRAMSystem::tick
+        <- the std::async task that vx_device::make_cp_hooks() starts
+
+watch   the dump
+```
+
+The same process's queue, the same two reads:
+
+```
+host   tail 49024 (766 commands), expected 766
+CP     tail 49024 (766 seen), head 48960 (765), seqnum 765, staging 49024
+ring   entry 766 at offset 0xbf40: opcode 0x06 (CMD_LAUNCH), intact
+       one unretired command, nothing behind it, head-to-tail distance 0
+CP     ctrl 1, error 0, eng 3 (WaitDone), launch 3 (WaitDrain), cur 0x06
+       cycle 107,774,906 -> 111,856,400
+```
+
+- **No entry was overwritten.** The target number is 766, the launch's number:
+  it is the last number appended and the only one the command processor has not
+  retired. Its entry still holds the launch, and it sits at the head of the
+  ring. An overwrite would take 1024 unretired commands, 64 KiB of backlog;
+  there is one.
+- **No tail update was missed.** The command processor's committed `Q_TAIL`
+  equals the host's, 49024 = 49024. The doorbell reached it, and it has the
+  command.
+- **The command processor has the launch and does not drain it.** `eng 3` with
+  `launch 3` is `EngState::WaitDone` with `LaunchState::WaitDrain`, which leaves
+  only when `vortex_busy()` turns false, and both reads leave it there. Its
+  cycle counter advanced 107,774,906 to 111,856,400 in that second, so it is not
+  starved.
+- **The simulator thread is running.** It is the fourth thread, and its top
+  frames are in the memory model (`HBM2::check_ready`,
+  `FRFCFS::get_best_request`, `GenericDRAMController::tick`,
+  `GenericDRAMSystem::tick`) under the task that `make_cp_hooks()` starts.
+  `ProcessorImpl::run()` returns only when no cluster is running and
+  `SimChannelBase::inflight_count()` is zero, and it has not returned.
+- **The worker is inside the command processor, not beside it.** Both reads put
+  it in `CommandProcessor::tick`, called from `cp_submit_cl_`: the first in
+  `tick_launch`, the second in `tick_engine`. The poll in `cp_submit_cl_` drives
+  the model, and the model stays in the drain.
+- **The host waits on one command's completion.** `vx::Event::wait_value` under
+  `Queue::finish` under `vx_queue_finish` is that one completion, and it never
+  arrives. The launch is the block's graph launch; the launch command carries
+  no name, so the dump does not name the kernel the launch starts.
+
+So neither candidate in the first version of this entry applies, and the wait
+is not in the ring protocol.
+
+**The two earlier captures agree with this one.** The `ptrace` dumps read the
+same ring — tail delivered, one unretired `CMD_LAUNCH` at the head — and the
+same drain state, and the three threads they found are this dump's three real
+threads. The `LD_PRELOAD` capture read the same host stack tail
+(`Event::wait_value` under `Queue::finish` under `vx_queue_finish`) and named
+the launch it caught. Its two-thread list is the one claim this dump does not
+support: the simulator thread was there and running. A list that stops at two
+threads was incomplete, not a different state. The launches differ — this dump
+catches a block graph launch, the earlier capture the one-shot `sgemm_shape`
+query on grxDNN's own grxBLAS handle — and both are one `CMD_LAUNCH` that never
+retires.
+
+The loop is unbounded. grxgpu's command-submission path polls the command
+processor's sequence number in `for (;;)` until the register reaches the
+submitted command's number, with no timeout and no iteration bound, and compares
+a 32-bit register read against a 64-bit target:
+
+```
+sw/runtime/common/device.cpp
+  Device::cp_submit_cl_   the single-command poll
+  Device::cp_batch_end    the same poll for a batch's last command
+```
+
+If the command processor never retires a posted command, the target never
+arrives. The queue worker spins for ever, the completion event is never
+signalled, and the host's wait is infinite by construction. The 64-bit target
+against a 32-bit read is a second way for that loop not to terminate, after
+2^32 commands; at roughly a thousand per block run it is latent, not this
+cause.
+
+**It is not the wide kernel** — sweep and timing runs, no capture. The earlier
+`LD_PRELOAD` capture was taken on the reference kernel's S=8 call 6 row, which
+normally answers in 2.8 seconds. A `sgemm_4x4` run at S=16 call 7 did not answer
+inside the sweep's 120-second bound and has no dump. The S=16 call 6 flip that
+started this investigation answered in every one of more than sixty runs,
+`+4418` cycles each time, sequential and parallel, and in every sweep that
+completed. Those are answers and timings, not dumps.
+
+**It needs contention** — run counts, no capture. Three queues post to one
+command ring, and the loop's own comment says the lock release "still leaves a
+window between iterations for other submitters to come in". The stall first
+appeared at six-way CPU load, in runs that did not finish: about three in 60,
+two of them inside a sweep running beside that load. On an idle machine no run
+stalled. In the round that produced the dump above, twelve parallel runs beside
+four CPU hogs on six CPUs were all still alive at 30 seconds: eleven advanced
+between the two reads and one did not. Every stall is one launch that is never
+retired, and the host then waits for it for ever.
+
+The ring is not the suspect, and neither is the host's wait: the launch is in
+the command processor's hands, and it is never declared finished while the
+simulator is alive in the memory model.
+
+- **Blocks:** the block-cycle sweep and any long run on simx. It is reported,
+  not hidden: `ci/sweep_block_sgemm.py` bounds each run at 120 seconds and
+  prints `failed: no answer in 120s, not priced`.
+- **Fix:** two parts. In the simulator, find why the launch is never declared
+  finished while its simulator thread runs the memory model: the dump puts the
+  command processor in `WaitDrain` on `vortex_busy()` and the simulator in the
+  DRAM tick chain, one second apart. In the runtime, bound the poll and return
+  an error instead of spinning. GRXCP cannot patch either and must not
+  (AGENTS.md section 2).
+- **Owner:** the simx simulator owners for the drain, and the grxgpu runtime
+  owners for the unbounded poll. GRXCP's part is the bounded run and the report
+  in `ci/sweep_block_sgemm.py`.
+
 ## 8. Where GRX-G100 is *ahead* of the reference
 
 Worth recording, because the platform should expose these rather than

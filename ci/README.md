@@ -739,6 +739,15 @@ work: the warm-up calls simply became the last thing before stage one. The
 artifact is structural, so the sweep prices only what is measured, and the
 library reports which calls those were.
 
+A run is bounded at **120 seconds**. A flip that does not answer in that time
+prints `failed: no answer in 120s, not priced`, is counted, and the sweep goes
+on; the summary names it, and any timeout makes the final line `FAIL` even when
+every priced flip passed. A timed-out **baseline** aborts the sweep instead,
+because nothing can be priced without it. The bound is not a fix and is not
+reported as one: a stalled run used to hold the whole sweep, and the stall is a
+launch the device never finishes (`cuda_mapping.md` 7.48), not the price of a
+row. A run that cannot finish now costs one row rather than the gate.
+
 That gate exists because this pair of questions was once answered differently
 and the difference was believed. The isolated sweep said blocking wins at
 attention's 8×8×8 batch-2 shape by 1.39×; the block profile said shipping that
