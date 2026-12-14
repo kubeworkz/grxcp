@@ -699,6 +699,18 @@ below the 1.07–1.21× margin that earned the second threshold when there was o
 The counts are still printed, so a wide tile drifting upward across several cells
 is visible before it trips anything.
 
+**On the rv32 sysroot this gate stops the run, and the width is the reason, not a
+kernel.** The 1.05× bar and the loop counts in the table above come from the
+64-bit image. The rv32 image is a different binary: the hot loop of
+`sgemm_4x2` is 26 instructions and that of `sgemm_4x4` is 38, against 23 and 35,
+and their frames are 112 and 160 bytes, against 192 and 288; the 2×2 loop is
+unchanged at 14. `ci/perf/baselines/kernel_loops.json` is red at that width for
+the same reason. Over three runs and two image layouts the wide tiles measure
+**1.12×** (4×2 at 1024 outputs) and **1.06×** (4×4 at 80×80), so both margin
+checks fail. The gate and the bar stay as they are: the wide tiles are staged
+and the rule does not select them, so nothing that ships changes. Regenerating
+the baselines at that width is a separate, reviewed step.
+
 The gate asserts that no shape the rule blocks runs more than 1% slower than the
 reference — in the m/k grid **and** in the n sweep, which is where the
 crossover's k-sensitivity lives — that the rule never picks a safe kernel where
