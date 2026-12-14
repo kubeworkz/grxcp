@@ -1,61 +1,83 @@
 # tools/showcase
 
 Phase S0 of [`docs/designs/simulation_showcase_plan.md`](../../docs/designs/simulation_showcase_plan.md):
-the fixed six-sample workload, the record format, the recorder and the checker.
+the fixed workload, the record format, the recorder and the checker.
 
-- `workload.json` — the six CUDA samples the showcase shows, in order.
-- `record.sh` — builds one sample with `grxcc`, runs it on a model backend,
-  and writes its record and trace.
+- `workload.json` — what the showcase shows, in order: six CUDA samples, one
+  library run and one sanitizer run.
+- `record.sh` — builds and runs one item on a model backend, and writes its
+  record and trace.
 - `check.py` — validates a record against its source and trace, then re-runs
-  the sample and compares every field the run decides.
+  the item and compares every field the run decides.
 
 The record is data, not a claim. A cycle count in it comes from a model, and the
 site that shows it must say so.
 
 ## The workload
 
-| sample | source | what it shows |
-|---|---|---|
-| `01_vector_add` | `tests/cuda_samples/01_vector_add.cu` | the first CUDA program anybody writes |
-| `02_matrix_mul_shared` | `tests/cuda_samples/02_matrix_mul_shared.cu` | a tile staged in static `__shared__` memory |
-| `04_warp_shuffle_reduce` | `tests/cuda_samples/04_warp_shuffle_reduce.cu` | warp shuffle reduction with `warpSize` |
-| `05_transpose_shared` | `tests/cuda_samples/05_transpose_shared.cu` | a coalesced transpose with bank-conflict padding |
-| `07_streams_events` | `tests/cuda_samples/07_streams_events.cu` | two streams, an event across them, ordering and result |
-| `10_cooperative_groups` | `tests/cuda_samples/10_cooperative_groups.cu` | cooperative groups tile reduction |
+| item | kind | source | what it shows |
+|---|---|---|---|
+| `01_vector_add` | sample | `tests/cuda_samples/01_vector_add.cu` | the first CUDA program anybody writes |
+| `02_matrix_mul_shared` | sample | `tests/cuda_samples/02_matrix_mul_shared.cu` | a tile staged in static `__shared__` memory |
+| `04_warp_shuffle_reduce` | sample | `tests/cuda_samples/04_warp_shuffle_reduce.cu` | warp shuffle reduction with `warpSize` |
+| `05_transpose_shared` | sample | `tests/cuda_samples/05_transpose_shared.cu` | a coalesced transpose with bank-conflict padding |
+| `07_streams_events` | sample | `tests/cuda_samples/07_streams_events.cu` | two streams, an event across them, ordering and result |
+| `10_cooperative_groups` | sample | `tests/cuda_samples/10_cooperative_groups.cu` | cooperative groups tile reduction |
+| `library_gemm_cycles` | library | `tests/bench/gemm_cycles.cpp` | the sgemm and GemmEx cycle table per shape |
+| `sanitizer_oob_write` | sanitizer | `tests/kernels/sanitize/kernel.cpp` | a planted out-of-bounds write, found at its line |
 
 `11_histogram_atomics.cu` is not in the workload. On a build with no A extension
-it refuses to compile, and that refusal is correct; phase S0 adds it later as a
+it refuses to compile, and that refusal is correct; S0 adds it later as a
 separate refusal record, not as a sample that passed.
 
-## Recording a sample
+## Recording an item
 
 ```sh
 export VORTEX_PATH=<installed GRX-G100 sysroot>
 tools/showcase/record.sh --grxgpu <path> --tooldir <path> \
     --out build-showcase/records 01_vector_add
+tools/showcase/record.sh --grxgpu <path> --tooldir <path> \
+    --out build-showcase/records library_gemm_cycles
+tools/showcase/record.sh --grxgpu <path> --tooldir <path> \
+    --out build-showcase/records sanitizer_oob_write
 ```
 
-The recorder writes `01_vector_add.json` and `01_vector_add.trace.json` in the
-output directory. It compiles the runtime, `grxcc`, `grx-prof` and `grx-smi`
-into `build-showcase/` (or the directory given with `--build`), and rebuilds
-them whenever their sources change. The sample runs twice: once plainly, for
-its own stdout, stderr and exit code; once under `grx-prof`, for the trace.
+The recorder writes `<item>.json` and `<item>.trace.json` in the output
+directory. It compiles the runtime, `grxcc`, `grx-prof`, `grx-smi` and
+`grx-sanitize` into `build-showcase/` (or the directory given with `--build`),
+and rebuilds them whenever their sources change. Every item runs twice: once
+plainly, for its own stdout, stderr and exit code; once under `grx-prof`, for
+the trace and the per-launch cycles. The backend is `simx` by default;
+`--backend rtlsim` records on the other model.
 
-The backend is `simx` by default; `--backend rtlsim` records on the other model.
+What the plain run is depends on the kind:
+
+- **sample** — compiled from the `.cu` file by `grxcc` and run.
+- **library** — `tests/bench/gemm_cycles.cpp` linked against grxBLAS, with
+  `grxlibs_kernels.vxbin` built from `src/libs/kernels_all.cpp` beside the
+  binary, the same way the full gate runs it. The configuration is attached
+  through `device`, `sysroot.device_configs` and the shape table in `stdout`.
+  The bench prints its own verdict, `FAILED (1)` on this sysroot, because the
+  phase-3 exit gate is red on purpose; the record shows that verdict as it is.
+- **sanitizer** — the kernel built with `ci/build_kernel.sh --sanitize` and
+  `tests/kernels/sanitize/main.cpp` run under `grx-sanitize` with scenario
+  `oob-write`. `stdout` is the driver's output and `stderr` is the sanitizer's
+  located finding report. The profiled run puts `grx-sanitize` under
+  `grx-prof`, so the trace carries the instrumented launch's cycles.
 
 ## The record format
 
 One JSON file per run, schema 1. Every top-level field is required, and no
-other top-level field is allowed.
+other top-level field is allowed. All three kinds use the same fields.
 
 | field | contents |
 |---|---|
 | `schema` | `1` |
-| `sample` | name from `workload.json` |
-| `source` | `path` (repository-relative) and `sha256` of the `.cu` file |
+| `sample` | item name from `workload.json` |
+| `source` | `path` (repository-relative) and `sha256` of the source file |
 | `backend` | `simx` or `rtlsim`, the model that ran it |
 | `build` | `sha` (the GRXCP commit) and `dirty` (true if tracked files differ from that commit) |
-| `grxcc` | `sha256` of the `grxcc` binary that compiled the sample |
+| `grxcc` | `sha256` of the `grxcc` binary in the build directory |
 | `sysroot` | `version` from `vortex-runtime.pc`, `device_configs` (or null), and `toolchain` (the first line of `clang --version`, or null) |
 | `device` | the first device object from `grx-smi --json`, unedited |
 | `recorded_at` | UTC time, `YYYY-MM-DDTHH:MM:SSZ` |
@@ -66,10 +88,20 @@ other top-level field is allowed.
 `grxcc` has no version flag, so its identity is the commit in `build.sha` plus
 the binary's digest. `toolchain` names the clang the toolchain was built from.
 
-**The pass mark.** A sample passes when its exit code is 0 and the last
-non-empty line of its stdout starts with `PASSED`. `mark` is that line. This is
-the rule `tests/cuda_samples/README.md` states: each sample checks computed
-values against a host reference and prints `PASSED` or `FAILED`.
+**The pass mark and pass rule.** `mark` is the last non-empty line of the
+stream that carries the verdict, and `pass` follows the rule for the item's
+kind:
+
+| kind | verdict stream | `pass` is true when |
+|---|---|---|
+| sample | stdout | exit code is 0 and `mark` starts with `PASSED` |
+| library | stdout | exit code is 0 and `mark` starts with `PASSED` |
+| sanitizer | stderr | exit code is not 0, `stderr` carries a `=== grx-sanitize:` report, and `mark` matches `grx-sanitize: N finding(s)` |
+
+For a sample this is the rule `tests/cuda_samples/README.md` states: the program
+checks computed values against a host reference and prints `PASSED` or `FAILED`.
+`pass` is false for a run whose verdict is failure or a refusal; the record
+still holds what happened.
 
 **Launches.** Each launch slice in the `grx-prof` trace (category `launch`)
 becomes one entry. `cycles` is the slice's `device.cycles` counter; it is
@@ -87,11 +119,11 @@ tools/showcase/check.py build-showcase/records/01_vector_add.json \
 
 The static checks run first. They open every file the record names: the source
 digest, the trace digest, the launches against the trace's launch slices, and
-the pass mark against stdout and the exit code. A hand-edited cycle count,
-pass or stdout that disagrees with the trace or with the other fields fails
-here.
+the pass mark against the verdict stream and the exit code. A hand-edited cycle
+count, pass or verdict stream that disagrees with the trace or with the other
+fields fails here.
 
-The re-run then records the same sample again into a temporary directory and
+The re-run then records the same item again into a temporary directory and
 compares every field the run decides: `source`, `backend`, `build`, `grxcc`,
 `sysroot`, `device`, `result` and `launches`. `recorded_at` and the trace
 digest are excluded, because both differ between two identical runs. A hand
@@ -106,7 +138,8 @@ edit that rewrote a field and its cross-references still fails here.
 - It does not compare against another build. A record from another commit is
   checked statically or not at all; cycles are only comparable within one
   build, as the plan's S0 risk says.
-- It does not prove the sample's own check is right. The sample's host
-  reference is what `tests/cuda_samples/` is for.
+- It does not prove the sample's own check is right, or that the sanitizer's
+  reported line is the planted one; those are `tests/cuda_samples/` and the
+  SANITIZE GATE's claims.
 - A passing re-run on `simx` measures the model. It is not a claim about
   silicon.

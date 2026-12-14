@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
-# record.sh -- run one CUDA sample from the showcase workload and write its record.
+# record.sh -- run one showcase item and write its record.
 #
-#   tools/showcase/record.sh --grxgpu <path> --tooldir <path> --out <dir> <sample>
+#   tools/showcase/record.sh --grxgpu <path> --tooldir <path> --out <dir> <item>
 #
-# Writes <dir>/<sample>.json and <dir>/<sample>.trace.json. <sample> is a name
-# in tools/showcase/workload.json, or a path to one of its .cu files.
+# <item> is a name in tools/showcase/workload.json, or a path to one of its
+# sources. Writes <dir>/<item>.json and <dir>/<item>.trace.json.
 #
-# The sample runs twice: plainly, to capture its own stdout, stderr and exit
-# code; and under grx-prof, to capture the trace. The runtime and tools are
-# built into a private directory and rebuilt whenever their sources change.
+# What runs depends on the item's kind:
+#   sample     a CUDA file from tests/cuda_samples, compiled by grxcc
+#   library    tests/bench/gemm_cycles.cpp, linked against grxBLAS
+#   sanitizer  tests/kernels/sanitize/main.cpp under grx-sanitize, with an
+#              instrumented kernel built by ci/build_kernel.sh --sanitize
+#
+# Every kind runs twice: plainly, for the result stream and exit code; and
+# under grx-prof, for the trace and the per-launch cycles. The runtime, tools
+# and libraries are built into a private directory; the tools are rebuilt
+# whenever their sources change.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,7 +30,7 @@ BUILD="${SHOWCASE_BUILD:-$ROOT/build-showcase}"
 
 usage() {
   echo "usage: record.sh --grxgpu <path> --tooldir <path> --out <dir>" \
-       "[--backend simx|rtlsim] [--build <dir>] <sample>" >&2
+       "[--backend simx|rtlsim] [--build <dir>] <item>" >&2
   exit 2
 }
 
@@ -54,30 +61,34 @@ if [[ ! -d "$TOOLDIR/llvm-vortex" ]]; then
   exit 1
 fi
 
-SRC="$(python3 - "$ROOT" "$SAMPLE" <<'PY'
+META="$(python3 - "$ROOT" "$SAMPLE" <<'PY'
 import json, os, sys
 root, sample = sys.argv[1], sys.argv[2]
 with open(os.path.join(root, "tools/showcase/workload.json"), encoding="utf-8") as f:
     wl = json.load(f)
-by_name = {s["name"]: s["source"] for s in wl["samples"]}
-if "/" in sample or sample.endswith(".cu"):
+item = None
+if "/" in sample or sample.endswith((".cu", ".cpp")):
     rel = os.path.relpath(os.path.abspath(sample), root).replace(os.sep, "/")
-    if rel not in by_name.values():
+    item = next((i for i in wl["items"] if i["source"] == rel), None)
+    if item is None:
         sys.exit(f"not in tools/showcase/workload.json: {rel}")
 else:
-    if sample not in by_name:
-        sys.exit(f"no sample named {sample} in tools/showcase/workload.json")
-    rel = by_name[sample]
-print(rel)
+    item = next((i for i in wl["items"] if i["name"] == sample), None)
+    if item is None:
+        sys.exit(f"no item named {sample} in tools/showcase/workload.json")
+fields = [item["name"], item["kind"], item["source"],
+          item.get("driver", ""), item.get("scenario", "")]
+print("|".join(fields))
 PY
-)" || { echo "record.sh: unknown sample '$SAMPLE'" >&2; exit 2; }
-NAME="$(basename "$SRC" .cu)"
+)" || { echo "record.sh: unknown item '$SAMPLE'" >&2; exit 2; }
+IFS='|' read -r NAME KIND SRC DRIVER SCENARIO <<< "$META"
 SRC_ABS="$ROOT/$SRC"
 [[ -f "$SRC_ABS" ]] || { echo "record.sh: missing source $SRC" >&2; exit 1; }
 
 export PKG_CONFIG_PATH="$VORTEX_PATH/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
 export LD_LIBRARY_PATH="$VORTEX_PATH/runtime/lib:${LD_LIBRARY_PATH:-}"
 export VORTEX_DRIVER="$BACKEND"
+export TOOLDIR   # how grx-sanitize finds llvm-symbolizer
 
 CXX="${CXX:-g++}"
 CXXFLAGS="-std=c++17 -Wall -Wextra -O1 -g -I$ROOT/include $(pkg-config --cflags vortex-runtime)"
@@ -88,7 +99,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 STAMP="$(cd "$ROOT" && find src/runtime include/grx tools/grxcc tools/grx-prof \
-  tools/grx-smi tools/common ci/build_kernel.sh -type f -print0 \
+  tools/grx-smi tools/grx-sanitize tools/common ci/build_kernel.sh -type f -print0 \
   | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)"
 
 OBJS=()
@@ -97,7 +108,8 @@ for src in "$ROOT"/src/runtime/*.cpp; do
 done
 
 if [[ ! -f "$BUILD/.source-digest" || "$(cat "$BUILD/.source-digest")" != "$STAMP" \
-      || ! -x "$BUILD/grxcc" || ! -x "$BUILD/grx-prof" || ! -x "$BUILD/grx-smi" ]]; then
+      || ! -x "$BUILD/grxcc" || ! -x "$BUILD/grx-prof" || ! -x "$BUILD/grx-smi" \
+      || ! -x "$BUILD/grx-sanitize" ]]; then
   echo "==> building the runtime and tools in $BUILD" >&2
   : > "$BUILD/compile.log"
   i=0
@@ -109,7 +121,7 @@ if [[ ! -f "$BUILD/.source-digest" || "$(cat "$BUILD/.source-digest")" != "$STAM
     fi
     i=$((i + 1))
   done
-  for tool in grx-smi grx-prof grxcc; do
+  for tool in grx-smi grx-prof grxcc grx-sanitize; do
     if ! $CXX $CXXFLAGS -c "$ROOT/tools/$tool/main.cpp" -o "$BUILD/$tool.o" \
          >> "$BUILD/compile.log" 2>&1; then
       echo "record.sh: compile failed for $tool:" >&2
@@ -125,24 +137,72 @@ if [[ ! -f "$BUILD/.source-digest" || "$(cat "$BUILD/.source-digest")" != "$STAM
   printf '%s\n' "$STAMP" > "$BUILD/.source-digest"
 fi
 
-BIN="$BUILD/showcase_$NAME"
-echo "==> compiling $SRC" >&2
-if ! "$BUILD/grxcc" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
-     --build-kernel "$ROOT/ci/build_kernel.sh" -I "$ROOT/include" \
-     "$SRC_ABS" "${OBJS[@]}" $LIBS -o "$BIN" > "$TMP/build.log" 2>&1; then
-  echo "record.sh: $SRC did not compile:" >&2
-  grep -E "error:" "$TMP/build.log" | head -5 >&2 || tail -20 "$TMP/build.log" >&2
+show_log() {
+  echo "record.sh: $1 failed:" >&2
+  tail -20 "$TMP/build.log" >&2
   exit 1
-fi
+}
+
+BIN="$BUILD/showcase_$NAME"
+echo "==> compiling $SRC ($KIND)" >&2
+case "$KIND" in
+  sample)
+    "$BUILD/grxcc" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
+      --build-kernel "$ROOT/ci/build_kernel.sh" -I "$ROOT/include" \
+      "$SRC_ABS" "${OBJS[@]}" $LIBS -o "$BIN" > "$TMP/build.log" 2>&1 \
+      || show_log "compiling $SRC"
+    ;;
+  library)
+    $CXX $CXXFLAGS -c "$ROOT/src/libs/grxblas/grxblas.cpp" -o "$BUILD/grxblas.o" \
+      > "$TMP/build.log" 2>&1 || show_log "compiling grxblas.cpp"
+    "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
+      "$ROOT/src/libs/kernels_all.cpp" -o "$BUILD/grxlibs_kernels.vxbin" \
+      >> "$TMP/build.log" 2>&1 || show_log "building grxlibs_kernels.vxbin"
+    $CXX $CXXFLAGS -c "$SRC_ABS" -o "$TMP/item.o" \
+      >> "$TMP/build.log" 2>&1 || show_log "compiling $SRC"
+    $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$TMP/item.o" $LIBS -o "$BIN" \
+      >> "$TMP/build.log" 2>&1 || show_log "linking $NAME"
+    ;;
+  sanitizer)
+    "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" --sanitize \
+      "$SRC_ABS" -o "$BUILD/showcase_$NAME.vxbin" > "$TMP/build.log" 2>&1 \
+      || show_log "building the instrumented kernel"
+    $CXX $CXXFLAGS -I"$ROOT/$(dirname "$DRIVER")" -c "$ROOT/$DRIVER" \
+      -o "$TMP/item.o" >> "$TMP/build.log" 2>&1 || show_log "compiling $DRIVER"
+    $CXX "${OBJS[@]}" "$TMP/item.o" $LIBS -o "$BIN" \
+      >> "$TMP/build.log" 2>&1 || show_log "linking $NAME"
+    ;;
+  *)
+    echo "record.sh: unknown kind '$KIND'" >&2
+    exit 1
+    ;;
+esac
 
 echo "==> running $NAME on $BACKEND" >&2
 RC=0
-"$BIN" > "$TMP/stdout" 2> "$TMP/stderr" || RC=$?
+case "$KIND" in
+  sanitizer)
+    "$BUILD/grx-sanitize" -- "$BIN" "$BUILD/showcase_$NAME.vxbin" "$SCENARIO" \
+      > "$TMP/stdout" 2> "$TMP/stderr" || RC=$?
+    ;;
+  *)
+    "$BIN" > "$TMP/stdout" 2> "$TMP/stderr" || RC=$?
+    ;;
+esac
 
 TRACE="$OUT/$NAME.trace.json"
 PROF_RC=0
-"$BUILD/grx-prof" --quiet --out "$TRACE" -- "$BIN" > "$TMP/prof.out" 2> "$TMP/prof.err" \
-  || PROF_RC=$?
+case "$KIND" in
+  sanitizer)
+    "$BUILD/grx-prof" --quiet --out "$TRACE" -- "$BUILD/grx-sanitize" -- \
+      "$BIN" "$BUILD/showcase_$NAME.vxbin" "$SCENARIO" \
+      > "$TMP/prof.out" 2> "$TMP/prof.err" || PROF_RC=$?
+    ;;
+  *)
+    "$BUILD/grx-prof" --quiet --out "$TRACE" -- "$BIN" \
+      > "$TMP/prof.out" 2> "$TMP/prof.err" || PROF_RC=$?
+    ;;
+esac
 if [[ ! -s "$TRACE" ]]; then
   echo "record.sh: grx-prof wrote no trace (rc $PROF_RC):" >&2
   cat "$TMP/prof.err" >&2
@@ -165,15 +225,15 @@ fi
 CLANG_VERSION="$("$TOOLDIR/llvm-vortex/bin/clang" --version 2>/dev/null | head -1 || true)"
 RECORDED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-python3 - "$OUT/$NAME.json" "$NAME" "$SRC" "$SRC_ABS" "$BACKEND" "$RC" \
+python3 - "$OUT/$NAME.json" "$NAME" "$KIND" "$SRC" "$SRC_ABS" "$BACKEND" "$RC" \
   "$BUILD_SHA" "$DIRTY" "$GRXCC_SHA" "$SYSROOT_VERSION" "$SYSROOT_CONFIGS" \
   "$CLANG_VERSION" "$TMP/smi.json" "$TMP/stdout" "$TMP/stderr" "$TRACE" \
   "$NAME.trace.json" "$RECORDED_AT" <<'PY'
-import hashlib, json, sys
+import hashlib, json, re, sys
 
-(out_path, name, src_rel, src_abs, backend, rc, build_sha, dirty, grxcc_sha,
- sysroot_version, sysroot_configs, clang_version, smi_path, stdout_path,
- stderr_path, trace_path, trace_rel, recorded_at) = sys.argv[1:19]
+(out_path, name, kind, src_rel, src_abs, backend, rc, build_sha, dirty,
+ grxcc_sha, sysroot_version, sysroot_configs, clang_version, smi_path,
+ stdout_path, stderr_path, trace_path, trace_rel, recorded_at) = sys.argv[1:20]
 
 def sha256_file(path):
     h = hashlib.sha256()
@@ -188,10 +248,21 @@ def read_text(path):
 
 stdout = read_text(stdout_path)
 stderr = read_text(stderr_path)
-lines = [line.strip() for line in stdout.splitlines() if line.strip()]
-mark = lines[-1] if lines else ""
 exit_code = int(rc)
-passed = exit_code == 0 and mark.startswith("PASSED")
+
+# The verdict stream and pass rule depend on the kind; see README.md.
+if kind == "sanitizer":
+    verdict = stderr
+    lines = [line.strip() for line in verdict.splitlines() if line.strip()]
+    mark = lines[-1] if lines else ""
+    passed = (exit_code != 0
+              and re.match(r"^grx-sanitize: \d+ findings?$", mark) is not None
+              and "=== grx-sanitize:" in stderr)
+else:
+    verdict = stdout
+    lines = [line.strip() for line in verdict.splitlines() if line.strip()]
+    mark = lines[-1] if lines else ""
+    passed = exit_code == 0 and mark.startswith("PASSED")
 
 with open(smi_path, encoding="utf-8") as f:
     devices = json.load(f)
@@ -237,5 +308,5 @@ record = {
 with open(out_path, "w", encoding="utf-8") as f:
     json.dump(record, f, indent=2)
     f.write("\n")
-print(f"record.sh: wrote {out_path}" + ("" if passed else " (sample did not pass)"))
+print(f"record.sh: wrote {out_path}" + ("" if passed else " (run did not pass)"))
 PY

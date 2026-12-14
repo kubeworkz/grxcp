@@ -1,35 +1,55 @@
 {
   "schema": 1,
-  "samples": [
+  "items": [
     {
       "name": "01_vector_add",
+      "kind": "sample",
       "source": "tests/cuda_samples/01_vector_add.cu",
       "title": "Vector add"
     },
     {
       "name": "02_matrix_mul_shared",
+      "kind": "sample",
       "source": "tests/cuda_samples/02_matrix_mul_shared.cu",
       "title": "Tiled matrix multiply in shared memory"
     },
     {
       "name": "04_warp_shuffle_reduce",
+      "kind": "sample",
       "source": "tests/cuda_samples/04_warp_shuffle_reduce.cu",
       "title": "Warp shuffle reduction"
     },
     {
       "name": "05_transpose_shared",
+      "kind": "sample",
       "source": "tests/cuda_samples/05_transpose_shared.cu",
       "title": "Coalesced transpose in shared memory"
     },
     {
       "name": "07_streams_events",
+      "kind": "sample",
       "source": "tests/cuda_samples/07_streams_events.cu",
       "title": "Streams and events"
     },
     {
       "name": "10_cooperative_groups",
+      "kind": "sample",
       "source": "tests/cuda_samples/10_cooperative_groups.cu",
       "title": "Cooperative groups reduction"
+    },
+    {
+      "name": "library_gemm_cycles",
+      "kind": "library",
+      "source": "tests/bench/gemm_cycles.cpp",
+      "title": "sgemm and GemmEx cycle table"
+    },
+    {
+      "name": "sanitizer_oob_write",
+      "kind": "sanitizer",
+      "source": "tests/kernels/sanitize/kernel.cpp",
+      "driver": "tests/kernels/sanitize/main.cpp",
+      "scenario": "oob-write",
+      "title": "Planted out-of-bounds write, found at its line"
     }
   ]
 }

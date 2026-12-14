@@ -81,7 +81,19 @@ def launch_slices(trace):
     return launches
 
 
-def check_pass_mark(result):
+def check_pass_mark(result, kind):
+    if kind == "sanitizer":
+        lines = [line.strip() for line in result["stderr"].splitlines() if line.strip()]
+        mark = lines[-1] if lines else ""
+        require(result["mark"] == mark,
+                f"mark {result['mark']!r} is not the last non-empty stderr line {mark!r}")
+        want = (result["exit_code"] != 0
+                and re.match(r"^grx-sanitize: \d+ findings?$", mark) is not None
+                and "=== grx-sanitize:" in result["stderr"])
+        require(result["pass"] is want,
+                f"pass is {result['pass']!r} but exit code {result['exit_code']}, "
+                f"mark {mark!r} and the report give {want!r}")
+        return
     lines = [line.strip() for line in result["stdout"].splitlines() if line.strip()]
     mark = lines[-1] if lines else ""
     require(result["mark"] == mark,
@@ -95,7 +107,7 @@ def check_pass_mark(result):
 def static_check(record, record_path):
     with open(WORKLOAD, encoding="utf-8") as f:
         workload = json.load(f)
-    by_name = {s["name"]: s["source"] for s in workload["samples"]}
+    by_name = {item["name"]: item for item in workload["items"]}
 
     exact_keys(record, TOP_KEYS, "record")
     require(type(record["schema"]) is int and record["schema"] == 1,
@@ -103,13 +115,14 @@ def static_check(record, record_path):
     sample = record["sample"]
     require(isinstance(sample, str) and sample in by_name,
             f"sample {sample!r} is not in tools/showcase/workload.json")
+    item = by_name[sample]
     require(pathlib.Path(record_path).name == f"{sample}.json",
             f"record file is not named {sample}.json")
 
     source = record["source"]
     exact_keys(source, {"path", "sha256"}, "source")
-    require(source["path"] == by_name[sample],
-            f"source path {source['path']!r} is not the workload's {by_name[sample]!r}")
+    require(source["path"] == item["source"],
+            f"source path {source['path']!r} is not the workload's {item['source']!r}")
     src = ROOT / source["path"]
     require(src.is_file(), f"source {source['path']} does not exist")
     require(HEX64.match(source["sha256"] or "") is not None, "source.sha256 is not a sha256")
@@ -152,7 +165,7 @@ def static_check(record, record_path):
     require(type(result["pass"]) is bool, "result.pass is not true or false")
     for key in ("mark", "stdout", "stderr"):
         require(isinstance(result[key], str), f"result.{key} is not a string")
-    check_pass_mark(result)
+    check_pass_mark(result, item["kind"])
 
     trace = record["trace"]
     exact_keys(trace, {"path", "sha256"}, "trace")
@@ -186,7 +199,7 @@ def static_check(record, record_path):
 
     print(f"  ok    source digest matches {source['path']}")
     print(f"  ok    trace digest matches and {len(launches)} launch slice(s) agree")
-    print("  ok    pass mark agrees with stdout and exit code")
+    print("  ok    pass mark agrees with its verdict stream and exit code")
 
 
 def diff(a, b, path=""):

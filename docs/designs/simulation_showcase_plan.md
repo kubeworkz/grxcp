@@ -1,7 +1,7 @@
 # Simulation showcase plan
 
-**Status:** Active plan. S0's exit gate is met on `simx`; the rest of S0 and
-phases S1 to S3 are not started.
+**Status:** Active plan. S0 is in progress on `simx`; phases S1 to S3 are not
+started.
 **Companions:** [`grxcp_roadmap.md`](grxcp_roadmap.md),
 [`cuda_mapping.md`](cuda_mapping.md),
 [`developer_interface.md`](developer_interface.md),
@@ -75,10 +75,12 @@ The showcase copies that shape: build, compare, publish only on a pass.
   sysroot versions, device properties, stdout, exit code, pass mark, launches
   (name, cycles), and the trace path. A bundle is a `manifest.json` plus one
   record per run.
-- The recorder and its checker. `tools/showcase/record.sh` builds one sample
-  with `grxcc`, runs it on the chosen backend, and writes the record and the
-  `grx-prof` trace. `tools/showcase/check.py` re-runs the sample and compares
-  every field a run decides. The six samples are fixed in
+- The recorder and its checker. `tools/showcase/record.sh` runs one item on the
+  chosen backend and writes the record and the `grx-prof` trace: a sample is
+  built with `grxcc`, the library run links `tests/bench/gemm_cycles.cpp`
+  against grxBLAS, and the sanitizer run puts the instrumented kernel under
+  `grx-sanitize`. `tools/showcase/check.py` re-runs the item and compares every
+  field a run decides. The six samples and the two runs are fixed in
   `tools/showcase/workload.json`, and `tools/showcase/README.md` is the format.
 
 **Exit gate.** The recorder writes a record for
@@ -200,7 +202,7 @@ These follow AGENTS.md section 3, applied to a public page.
 
 | Phase | State |
 |---|---|
-| S0 workload and record format | exit gate met on `simx` for sample 01; library and sanitizer runs not started |
+| S0 workload and record format | six-sample workload fixed; sample 01, the library run and the sanitizer run recorded on `simx` |
 | S1 recorder, gate, publish | not started |
 | S2 the site renders the record | not started |
 | S3 live simulation | not started, and optional |
