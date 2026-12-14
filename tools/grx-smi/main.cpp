@@ -16,6 +16,8 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unistd.h>
+#include <vector>
 
 namespace {
 
@@ -253,6 +255,22 @@ int main(int argc, char** argv) {
     }
   }
 
+  // The RTL backend prints its configuration to stdout while it initialises
+  // (Vortex.sv). Keep --json machine-readable by silencing stdout until the
+  // device queries are done.
+  int saved_stdout = -1;
+  if (json) {
+    std::fflush(stdout);
+    saved_stdout = dup(fileno(stdout));
+    if (saved_stdout >= 0) {
+      std::FILE* devnull = std::fopen("/dev/null", "w");
+      if (devnull) {
+        dup2(fileno(devnull), fileno(stdout));
+        std::fclose(devnull);
+      }
+    }
+  }
+
   int count = 0;
   grxError_t err = grxGetDeviceCount(&count);
   if (err != grxSuccess) {
@@ -265,7 +283,8 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  if (json) std::printf("[\n");
+  std::vector<grxDeviceProp_t> props;
+  props.reserve(count);
   for (int i = 0; i < count; ++i) {
     grxDeviceProp_t p{};
     err = grxGetDeviceProperties(&p, i);
@@ -273,8 +292,19 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "grx-smi: device %d: %s\n", i, grxGetErrorString(err));
       return 1;
     }
-    if (json) print_json(i, p, i == count - 1);
-    else      print_human(i, p);
+    props.push_back(p);
+  }
+
+  if (saved_stdout >= 0) {
+    std::fflush(stdout);
+    dup2(saved_stdout, fileno(stdout));
+    close(saved_stdout);
+  }
+
+  if (json) std::printf("[\n");
+  for (int i = 0; i < count; ++i) {
+    if (json) print_json(i, props[i], i == count - 1);
+    else      print_human(i, props[i]);
   }
   if (json) std::printf("]\n");
   return 0;
