@@ -1105,12 +1105,20 @@ prevent. Both ablations were run and both fail the gate. It also loads a
 become "zero"; that check runs FIRST, because only one module can be resident at
 a time and touching the file's own kernels takes the slot.
 
-Four negative controls follow, one per documented limit, because a limit that is
+Five negative controls follow, one per documented limit, because a limit that is
 written down but not enforced is a bug with a paragraph attached. `grxcc` must
 REJECT a launch of a name that is not a `__global__`, a templated kernel, a
 kernel that is not at namespace scope, and two kernels sharing an unqualified
 name — the last because the device entry point comes from the unqualified name,
 so they would be one symbol on the device.
+
+The fifth is the rv32 argument guard: a kernel with a `long` parameter must be
+refused *by the diagnostic that names the parameter*, not merely by a nonzero
+exit, because a compiler broken in some other way would pass the weaker check.
+No binary may be written. At rv64 the same file must still compile, since a
+`long` is the host's width there and refusing it would be the bug. This is the
+only control that builds the device half: the guard compares against the width
+of the image it just linked, so `--emit-only` never reaches it.
 
 The **HOST MATRIX GATE** compiles a grxcc program's host pass for
 `riscv64-linux-gnu`, because GRX-G100 hangs off a GRX930 and that is a RISC-V
