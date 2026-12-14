@@ -60,12 +60,12 @@
 //     identifier is taken as the name. `int a`, `const float* p` and
 //     `T (*fn)(int)` all work; a parameter with no name does not, and is
 //     reported rather than guessed at.
-//   - `is_pointer` is decided by looking for a `*` outside brackets. A typedef
-//     that hides a pointer -- `typedef float* fptr;` -- is NOT detected, and
-//     that matters only on a device whose pointers are narrower than the
-//     host's. rv64 is the supported target and the widths match there; the
-//     runtime's packing path refuses a pointer that does not fit rather than
-//     truncating it, which is the backstop for the day rv32 matters.
+//   - `is_pointer` is decided by looking for a `*` outside brackets, and by
+//     what a `typedef`/`using` alias of a pointer resolves to. Only aliases
+//     this file declares at file or namespace scope are resolved. An alias
+//     from a header is not seen, and at rv32 a pointer it hides would be left
+//     at the host's eight bytes while the kernel reads four -- the same
+//     unresolved-name limit the `long` guard has; README.md lists the cases.
 //   - Templated kernels are not supported: `template <...> __global__ ...` is
 //     reported. CUDA's own instantiation rules for those are subtle and a
 //     rewriter would get them wrong quietly.
@@ -384,6 +384,12 @@ struct Param {
   std::string decl;      // the parameter as written, e.g. "const float* p"
   std::string name;      // "p"
   bool        is_pointer = false;
+  // Facts for a 32-bit device, after same-file aliases are resolved; see
+  // resolve_param_types. A `long`-width type cannot be narrowed losslessly, so
+  // it is refused; a pointer or a size_t -- under any alias -- is narrowed.
+  bool        is_long_width = false;
+  bool        narrows_at_32 = false;
+  std::string alias_type;             // resolved type, when the decl is an alias
 };
 
 // A file-scope __device__ or __constant__ variable.
@@ -459,6 +465,183 @@ int line_of(const std::string& s, size_t pos) {
   for (size_t i = 0; i < pos && i < s.size(); ++i)
     if (s[i] == '\n') ++line;
   return line;
+}
+
+// `size_t` and `ssize_t` have to be told apart by their boundary, not by
+// substring: "ssize_t" contains "size_t" and must not narrow twice.
+bool mentions_size_t(const std::string& decl) {
+  const std::string t = "size_t";
+  for (size_t pos = decl.find(t); pos != std::string::npos;
+       pos = decl.find(t, pos + t.size())) {
+    const bool left = pos == 0 || !ident_char(decl[pos - 1]);
+    const size_t end = pos + t.size();
+    const bool right = end == decl.size() || !ident_char(decl[end]);
+    if (left && right) return true;
+  }
+  return false;
+}
+
+// True when a declaration has a `long` that is 8 bytes on this host and 4 on an
+// rv32 device. `long long` and `long double` are the exceptions: both are the
+// same width on the two targets, so they need no narrowing and no refusal.
+bool mentions_narrowing_long(const std::string& decl) {
+  std::vector<std::string> tok;
+  for (size_t i = 0; i < decl.size();) {
+    if (!ident_char(decl[i])) {
+      ++i;
+      continue;
+    }
+    size_t j = i;
+    while (j < decl.size() && ident_char(decl[j])) ++j;
+    tok.push_back(decl.substr(i, j - i));
+    i = j;
+  }
+  for (size_t i = 0; i < tok.size(); ++i) {
+    if (tok[i] != "long") continue;
+    const std::string next = i + 1 < tok.size() ? tok[i + 1] : std::string();
+    if (next == "long" || next == "double") {
+      ++i;              // `long long`: 8 bytes on both; `long double`: 16
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+// A `typedef` or `using` alias of a type, at file or namespace scope.
+//
+// The width of a kernel parameter on a 32-bit device follows from the type it
+// NAMES, so a renamed type cannot be allowed to bypass the rules for the name:
+// an alias of `long` is 8 bytes on the host and 4 on the device exactly as
+// `long` is, and an alias of `size_t` narrows exactly as `size_t` does. Only
+// aliases this file declares are collected; see emit_args_struct for the
+// narrowing and the caller's guard for the refusal.
+struct TypeAlias {
+  std::string scope;   // "ns::" for a namespace-scope alias, "" at file scope
+  std::string name;    // the alias itself
+  std::string target;  // what it names, as written
+};
+
+std::vector<TypeAlias> find_type_aliases(const std::string& src) {
+  std::vector<TypeAlias> out;
+  size_t i = 0;
+  while (i < src.size()) {
+    const size_t skipped = skip_noncode(src, i);
+    if (skipped != i) { i = skipped; continue; }
+
+    const bool is_typedef = src.compare(i, 7, "typedef") == 0;
+    const size_t kw = is_typedef ? 7 : 5;
+    if (!is_typedef && src.compare(i, 5, "using") != 0) { ++i; continue; }
+    if ((i > 0 && ident_char(src[i - 1])) ||
+        (i + kw < src.size() && ident_char(src[i + kw]))) { ++i; continue; }
+
+    // Only aliases a kernel can name from its own scope: file scope or an
+    // enclosing namespace. A class member or a function-local alias is not
+    // reachable unqualified, and grxcc does not follow qualifications into a
+    // body it does not parse.
+    if (non_namespace_depth(src, i) != 0) { ++i; continue; }
+
+    const size_t semi = find_code_char(src, i + kw, ';');
+    if (semi == std::string::npos) break;
+
+    TypeAlias a;
+    a.scope = scope_at(src, i);
+    if (is_typedef) {
+      const std::string body = src.substr(i + kw, semi - (i + kw));
+      // A function type or a definition (`typedef struct S {...} S;`) has no
+      // single target text to reuse, and neither can be a kernel parameter.
+      if (body.find('(') != std::string::npos ||
+          body.find('{') != std::string::npos) {
+        i = semi + 1;
+        continue;
+      }
+      size_t end = body.size();
+      while (end > 0 && !ident_char(body[end - 1])) --end;
+      size_t start = end;
+      while (start > 0 && ident_char(body[start - 1])) --start;
+      if (start == end) { i = semi + 1; continue; }
+      a.name = body.substr(start, end - start);
+      a.target = trim(body.substr(0, start));
+    } else {
+      size_t j = i + kw;
+      while (j < semi && std::isspace((unsigned char)src[j])) ++j;
+      size_t e = j;
+      while (e < semi && ident_char(src[e])) ++e;
+      a.name = src.substr(j, e - j);
+      while (e < semi && std::isspace((unsigned char)src[e])) ++e;
+      // `using namespace std;` and `using Base::f;` are not aliases.
+      if (a.name.empty() || e >= semi || src[e] != '=') {
+        i = semi + 1;
+        continue;
+      }
+      a.target = trim(src.substr(e + 1, semi - (e + 1)));
+    }
+    if (a.name.empty() || a.target.empty()) { i = semi + 1; continue; }
+    out.push_back(a);
+    i = semi + 1;
+  }
+  return out;
+}
+
+// Innermost namespace first, then each enclosing one, then file scope. A name
+// that only matches in some unrelated namespace is taken when the file holds
+// exactly one alias by that name -- that is what `ns::alias` written inside
+// another namespace reaches -- and left alone when two would be a guess.
+const TypeAlias* find_alias(const std::string& name, const std::string& scope,
+                            const std::vector<TypeAlias>& aliases) {
+  std::string prefix = scope;
+  for (;;) {
+    for (const TypeAlias& a : aliases)
+      if (a.name == name && a.scope == prefix) return &a;
+    if (prefix.empty()) break;
+    const std::string up = prefix.substr(0, prefix.size() - 2);
+    const size_t cut = up.rfind("::");
+    prefix = (cut == std::string::npos) ? std::string() : up.substr(0, cut + 2);
+  }
+  const TypeAlias* only = nullptr;
+  for (const TypeAlias& a : aliases) {
+    if (a.name != name) continue;
+    if (only) return nullptr;
+    only = &a;
+  }
+  return only;
+}
+
+// Replace alias names with their targets until nothing changes. The depth cap
+// is a backstop for a cycle, which names no type a kernel could use.
+std::string expand_aliases(const std::string& type, const std::string& scope,
+                           const std::vector<TypeAlias>& aliases) {
+  std::string cur = type;
+  for (int pass = 0; pass < 8; ++pass) {
+    std::string out;
+    bool changed = false;
+    for (size_t i = 0; i < cur.size();) {
+      if (!ident_char(cur[i])) { out += cur[i++]; continue; }
+      size_t j = i;
+      while (j < cur.size() && ident_char(cur[j])) ++j;
+      const std::string tok = cur.substr(i, j - i);
+      if (const TypeAlias* a = find_alias(tok, scope, aliases)) {
+        out += a->target;
+        changed = true;
+      } else {
+        out += tok;
+      }
+      i = j;
+    }
+    if (!changed) break;
+    cur = out;
+  }
+  return cur;
+}
+
+bool has_top_level_pointer(const std::string& type) {
+  int depth = 0;
+  for (char c : type) {
+    if (c == '(' || c == '[') ++depth;
+    else if (c == ')' || c == ']') --depth;
+    else if (c == '*' && depth == 0) return true;
+  }
+  return false;
 }
 
 // The last identifier in a parameter declaration is its name. Everything before
@@ -758,6 +941,31 @@ std::vector<SharedDecl> find_shared(const std::string& body,
   return out;
 }
 
+// Fill in the rv32 facts for every parameter. The type is the declaration
+// without its last identifier, then expanded through the file's aliases.
+void resolve_param_types(std::vector<Kernel>& kernels, const std::string& src) {
+  const std::vector<TypeAlias> aliases = find_type_aliases(src);
+  for (Kernel& k : kernels) {
+    for (Param& p : k.params) {
+      std::string type = p.decl;
+      if (!p.name.empty() && type.size() >= p.name.size())
+        type = type.substr(0, type.size() - p.name.size());
+      if (!aliases.empty()) type = trim(expand_aliases(type, k.scope, aliases));
+
+      // An alias of a pointer IS a pointer: the parameter's width is the
+      // address's, and narrowing already covers that.
+      if (!p.is_pointer && has_top_level_pointer(type)) p.is_pointer = true;
+
+      const bool literal_long = mentions_narrowing_long(p.decl);
+      p.is_long_width =
+          !p.is_pointer && (literal_long || mentions_narrowing_long(type));
+      p.narrows_at_32 =
+          p.is_pointer || mentions_size_t(p.decl) || mentions_size_t(type);
+      if (p.is_long_width && !literal_long) p.alias_type = type;
+    }
+  }
+}
+
 Parsed find_kernels(const std::string& src) {
   Parsed p;
   size_t i = 0;
@@ -945,6 +1153,10 @@ Parsed find_kernels(const std::string& src) {
     p.kernels.push_back(k);
     i = body_end;
   }
+
+  // The parameter widths depend on what the file's aliases name, not on the
+  // spelling at the call site, so they are resolved once the parse is done.
+  resolve_param_types(p.kernels, src);
 
   // Two kernels may not share an UNQUALIFIED name, even in different
   // namespaces. The device entry point is `__vx_kentry_<name>`, derived from
@@ -1165,47 +1377,6 @@ std::string emit_smem_struct(const Kernel& k) {
   return s;
 }
 
-// `size_t` and `ssize_t` have to be told apart by their boundary, not by
-// substring: "ssize_t" contains "size_t" and must not narrow twice.
-bool mentions_size_t(const std::string& decl) {
-  const std::string t = "size_t";
-  for (size_t pos = decl.find(t); pos != std::string::npos;
-       pos = decl.find(t, pos + t.size())) {
-    const bool left = pos == 0 || !ident_char(decl[pos - 1]);
-    const size_t end = pos + t.size();
-    const bool right = end == decl.size() || !ident_char(decl[end]);
-    if (left && right) return true;
-  }
-  return false;
-}
-
-// True when a declaration has a `long` that is 8 bytes on this host and 4 on an
-// rv32 device. `long long` and `long double` are the exceptions: both are the
-// same width on the two targets, so they need no narrowing and no refusal.
-bool mentions_narrowing_long(const std::string& decl) {
-  std::vector<std::string> tok;
-  for (size_t i = 0; i < decl.size();) {
-    if (!ident_char(decl[i])) {
-      ++i;
-      continue;
-    }
-    size_t j = i;
-    while (j < decl.size() && ident_char(decl[j])) ++j;
-    tok.push_back(decl.substr(i, j - i));
-    i = j;
-  }
-  for (size_t i = 0; i < tok.size(); ++i) {
-    if (tok[i] != "long") continue;
-    const std::string next = i + 1 < tok.size() ? tok[i + 1] : std::string();
-    if (next == "long" || next == "double") {
-      ++i;              // `long long`: 8 bytes on both; `long double`: 16
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
 // The argument struct. The DEVICE pass gets the declarations as written, so
 // the offsets the kernel reads are the device compiler's. The HOST pass gets
 // the same names with the members a 32-bit device would see, selected by the
@@ -1223,7 +1394,7 @@ bool mentions_narrowing_long(const std::string& decl) {
 std::string emit_args_struct(const Kernel& k, bool host_pass) {
   std::string s = "struct " + args_struct_name(k) + " {\n";
   for (const Param& p : k.params) {
-    if (host_pass && (p.is_pointer || mentions_size_t(p.decl))) {
+    if (host_pass && p.narrows_at_32) {
       s += "#ifdef __GRX_DEVICE_32__\n  uint32_t " + p.name +
            ";\n#else\n  " + p.decl + ";\n#endif\n";
     } else {
@@ -2116,19 +2287,24 @@ int main(int argc, char** argv) {
   // A `long` parameter is the one width this driver cannot reconcile: the host
   // declares it 8 bytes, the device 4, and the narrowing above covers pointers
   // and size_t only. Narrowing it silently would mislay every field after it
-  // the moment the value does not fit, so it is refused by name.
+  // the moment the value does not fit, so it is refused by name -- and by the
+  // type the name resolves to, since `typedef long i64;` is the same parameter.
   if (device_is_32) {
     bool refused = false;
     for (const Kernel& k : relocated.kernels) {
       for (const Param& p : k.params) {
-        if (p.is_pointer || !mentions_narrowing_long(p.decl)) continue;
+        if (!p.is_long_width) continue;
+        std::string how = "is a long-width type";
+        if (!p.alias_type.empty())
+          how += " (it resolves to `" + p.alias_type + "`)";
         std::fprintf(stderr,
-                     "%s:%d: error: parameter `%s' of kernel `%s' is a "
-                     "long-width type: 8 bytes on this host, 4 on a 32-bit "
-                     "device. grxcc does not narrow it, so the argument blob "
-                     "would be mislaid. Use int32_t/uint32_t, or `long long` "
-                     "where eight bytes are meant.\n",
-                     source.c_str(), k.line, p.decl.c_str(), k.name.c_str());
+                     "%s:%d: error: parameter `%s' of kernel `%s' %s: 8 bytes "
+                     "on this host, 4 on a 32-bit device. grxcc does not "
+                     "narrow it, so the argument blob would be mislaid. Use "
+                     "int32_t/uint32_t, or `long long` where eight bytes are "
+                     "meant.\n",
+                     source.c_str(), k.line, p.decl.c_str(), k.name.c_str(),
+                     how.c_str());
         refused = true;
       }
     }

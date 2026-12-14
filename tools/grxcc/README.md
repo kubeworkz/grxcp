@@ -48,6 +48,26 @@ losslessly. A `long` or `unsigned long` parameter is that case at rv32: it is
 eight bytes on the host and four on the device, so it is refused by name
 rather than packed into a blob the kernel would misread.
 
+An alias counts as the type it names. Before the guard and the narrowing run,
+grxcc resolves every `typedef` and `using` alias the file declares at file
+scope or in a namespace, through any chain (`typedef long i64; typedef i64
+i64_t;`). So an alias of `long` is refused like `long`, an alias of `size_t`
+is narrowed like `size_t`, and an alias of a pointer is treated as a pointer.
+
+These aliases are NOT resolved, and a `long` behind one is packed at the
+host's eight bytes while the device reads four, which gives a wrong answer
+without a diagnostic:
+
+- an alias from an `#include`d header — grxcc reads one file and no headers;
+- an alias declared inside a class, a struct or a function body;
+- an alias made by a macro, such as `#define i64 long` — grxcc does not run
+  the preprocessor, so the parameter still says `i64`;
+- a name that two namespaces define differently, used unqualified from a third
+  scope. A qualified use is fine when the file has one alias by that name.
+
+Use the type itself at the parameter, or an alias the same file declares, when
+the argument is a `long` or hides a pointer.
+
 ## Flags
 
 | Flag | Meaning |
