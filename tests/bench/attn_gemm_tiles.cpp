@@ -230,7 +230,7 @@ int main(int argc, char** argv) {
         grxMemset(C.p, 0, nc * 4);
         if (!run_one(blas, sh, kTilings[t].env, A.p, B.p, C.p,
                      (grxCycleSlot*)slots.p, cap, occupancy, &sp, &w))
-          continue;                     // unreachable tiling: not a failure
+          continue;                     // completeness check below fails on it
         check_kernel_name(blas, kTilings[t].id, kTilings[t].kernel, S, sh);
         std::vector<float> got(nc, 0.0f);
         grxMemcpy(got.data(), C.p, nc * 4, grxMemcpyDefault);
@@ -268,6 +268,25 @@ int main(int argc, char** argv) {
   bool all_correct = true;
   for (const Row& r : rows) if (!r.correct) all_correct = false;
   expect(all_correct, "every tiling that ran agrees with the reference exactly");
+
+  // Every forced tiling must have produced a row at every point. A row that
+  // failed to run is a gap in the comparison, not a tiling to skip.
+  bool all_ran = true;
+  for (int si = 0; si < (int)(sizeof(seqs) / sizeof(seqs[0])); ++si)
+    for (const char* which : {"scores", "out"})
+      for (const Tiling& t : kTilings) {
+        bool found = false;
+        for (const Row& r : rows)
+          if (r.S == seqs[si] && r.which == which && r.id == t.id) found = true;
+        if (!found) {
+          all_ran = false;
+          char msg[160];
+          std::snprintf(msg, sizeof(msg), "S=%d %s: %s produced no row",
+                        seqs[si], which, t.id);
+          expect(false, msg);
+        }
+      }
+  expect(all_ran, "every forced tiling ran at every attention point");
 
   // The 2x2 tile must have been reachable everywhere, or the ratios above are
   // against nothing and the table is decoration.
