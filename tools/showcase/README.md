@@ -280,9 +280,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/home/kubew/actions-runner-grxcp/runsvc.sh
-WorkingDirectory=/home/kubew/actions-runner-grxcp
-EnvironmentFile=/home/kubew/actions-runner-grxcp/.env
+ExecStart=%h/actions-runner-grxcp/runsvc.sh
+WorkingDirectory=%h/actions-runner-grxcp
+EnvironmentFile=%h/actions-runner-grxcp/.env
 KillMode=process
 KillSignal=SIGTERM
 TimeoutStopSec=5min
@@ -297,9 +297,10 @@ systemctl --user daemon-reload
 systemctl --user enable --now actions.runner.kubeworkz-grxcp.grxcp-wsl-runner.service
 ```
 
-On another host, replace `/home/kubew/actions-runner-grxcp` with that host's
-runner directory. For a system service, use the runner's `svc.sh install` as
-root and add the same `EnvironmentFile=` line in a drop-in unit.
+The unit uses the systemd `%h` specifier for the user's home directory. If the
+runner directory is not the one shown above, change the three `%h` paths. For a
+system service, use the runner's `svc.sh install` as root and add the same
+`EnvironmentFile=` line in a drop-in unit.
 
 ### Check the runner
 
