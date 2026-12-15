@@ -72,8 +72,11 @@ struct Tiling { const char* id; const char* label; const char* env; };
 const Tiling kTilings[] = {
   {"naive", "naive",     "GRXBLAS_SGEMM_NAIVE"},
   {"rb",    "rb",        "GRXBLAS_SGEMM_RB"},
-  {"2d",    "2d  (2x2)", "GRXBLAS_SGEMM_2D"},
-  {"2d-i",  "2d-i",      "GRXBLAS_SGEMM_2D_I"},
+  // "2d" is the 2x2 tile the rule selects at attention's shapes: the interior
+  // variant, because m and n are whole tiles. The general bounds-checked
+  // kernel is measured as "2d-g"; it is not what ships here.
+  {"2d",    "2d  (2x2)", "GRXBLAS_SGEMM_2D_I"},
+  {"2d-g",  "2d-g",      "GRXBLAS_SGEMM_2D"},
   {"4x2",   "4x2",       "GRXBLAS_SGEMM_4X2"},
   {"4x4",   "4x4",       "GRXBLAS_SGEMM_4X4"},
 };

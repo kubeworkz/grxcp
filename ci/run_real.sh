@@ -1285,7 +1285,9 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   # reference before its cycles are believed. This is the measurement that put
   # sgemm_2d_i in the rule and kept the 4x2 and 4x4 tiles OUT of it -- both are
   # slower here, at every shape, because they trade warps for arithmetic
-  # density on a device that has warps to spare.
+  # density on a device that has warps to spare. The 2x2 row is sgemm_2d_i, the
+  # kernel the rule selects at these divisible shapes; the general sgemm_2d is
+  # recorded as 2d-g and is not the base.
   #
   # Run for its correctness assertions, which cover all six tilings, and for
   # the relation the perf gate now checks: no 4x2 or 4x4 tile may beat the 2x2

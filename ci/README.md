@@ -984,6 +984,10 @@ fails rather than passing quietly. The document itself is required — a run tha
 does not write it fails the gate, because a claim that was not tested has not
 been checked.
 
+The 2x2 row is the interior kernel the rule selects at these shapes
+(`sgemm_2d_i`); the general bounds-checked `sgemm_2d` is recorded separately as
+`2d-g`, because it is not what ships when m and n are whole tiles.
+
 It is one of two gates here that are **deferred rather than fatal**, the phase 3
 gate being the other. Both exist because a red gate that hides the twenty
 sections after it is worse than a red gate: a moved cycle count is recorded and
