@@ -194,6 +194,124 @@ The third command must print `simx False` and `rtlsim False`. If either prints
 `True`, the tree is still dirty; do not publish. Pass every available backend
 bundle to publish them together.
 
+## The Showcase workflow runner
+
+The Showcase workflow in `.github/workflows/showcase.yml` is manual only. It
+runs on a self-hosted runner with the labels `self-hosted` and `grxgpu`. The
+job records the workload, validates both bundles and publishes them to the
+`showcase` branch. A repository runner serves one repository, so `grxcp` needs
+its own runner.
+
+### What the runner needs
+
+The runner host needs Linux, systemd, and:
+
+- An installed GRX-G100 sysroot with both `simx` and `rtlsim`, built by
+  `ci/build_sysroot.sh` with `--rtlsim`.
+- A GRX-G100 source checkout. The recorder uses it to build kernels.
+- The device toolchain in a tool directory, with `llvm-vortex`. To rebuild the
+  sysroot, it also needs `verilator` and `cmake`. `ci/build_sysroot.sh` finds
+  cmake under the tool directory when PATH lacks it.
+
+Set these three paths for the runner:
+
+| variable | points at |
+|---|---|
+| `VORTEX_PATH` | the installed sysroot |
+| `GRXGPU` | the GRX-G100 checkout |
+| `TOOLDIR` | the tool directory |
+
+The workflow does not define these values. The runner service must load them
+into its environment.
+
+### Register the runner
+
+Download and extract the GitHub Actions runner package into a new directory.
+Get a registration token from the repository: Settings, Actions, Runners, New
+self-hosted runner. The token is short-lived; do not commit it.
+
+```sh
+runner_dir="$HOME/actions-runner-grxcp"
+# Download and extract the runner package into "$runner_dir" first.
+cd "$runner_dir"
+./config.sh --url https://github.com/kubeworkz/grxcp \
+  --token <registration-token> \
+  --name grxcp-wsl-runner \
+  --labels grxgpu \
+  --work _work \
+  --unattended
+```
+
+`config.sh` adds the `self-hosted`, `Linux` and `X64` labels itself. Add only
+the extra `grxgpu` label that the workflow selects. The runner name is local;
+use another name on another host.
+
+### Set VORTEX_PATH, GRXGPU and TOOLDIR
+
+Write a `.env` file in the runner directory. The example uses the paths on the
+current WSL host; replace them with the paths on your host.
+
+```sh
+cat > "$HOME/actions-runner-grxcp/.env" <<'EOF'
+LANG=C.UTF-8
+VORTEX_PATH=/home/kubew/g100-build-ff579080/build/install
+GRXGPU=/home/kubew/g100-build-ff579080
+TOOLDIR=/home/kubew/tools
+EOF
+chmod 600 "$HOME/actions-runner-grxcp/.env"
+```
+
+The service below loads this file. For a system unit, load the same file with
+`EnvironmentFile=` in a drop-in unit.
+
+### Run the runner service
+
+The service below runs as the current user. Lingering lets the user service
+start when WSL boots, without a login shell.
+
+```sh
+loginctl enable-linger "$USER"
+
+mkdir -p "$HOME/.config/systemd/user"
+cat > "$HOME/.config/systemd/user/actions.runner.kubeworkz-grxcp.grxcp-wsl-runner.service" <<'EOF'
+[Unit]
+Description=GitHub Actions Runner (kubeworkz-grxcp.grxcp-wsl-runner)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/home/kubew/actions-runner-grxcp/runsvc.sh
+WorkingDirectory=/home/kubew/actions-runner-grxcp
+EnvironmentFile=/home/kubew/actions-runner-grxcp/.env
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target
+EOF
+
+systemctl --user daemon-reload
+systemctl --user enable --now actions.runner.kubeworkz-grxcp.grxcp-wsl-runner.service
+```
+
+On another host, replace `/home/kubew/actions-runner-grxcp` with that host's
+runner directory. For a system service, use the runner's `svc.sh install` as
+root and add the same `EnvironmentFile=` line in a drop-in unit.
+
+### Check the runner
+
+```sh
+systemctl --user status actions.runner.kubeworkz-grxcp.grxcp-wsl-runner.service
+```
+
+On the repository's Settings, Actions, Runners page, `grxcp-wsl-runner` must
+show as online and idle with the `self-hosted` and `grxgpu` labels. Then
+dispatch the Showcase workflow from the Actions page. The job starts on the
+runner instead of staying queued.
+
 ## What the checker does not prove
 
 - It does not prove the record came from an unmodified tree: `build.dirty`
