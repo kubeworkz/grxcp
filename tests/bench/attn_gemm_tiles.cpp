@@ -67,18 +67,19 @@ void fill(std::vector<float>& v, int seed) {
 
 // The tilings this bench can force, plus the naive oracle. `id` is the identity
 // written to JSON and checked by ci/check_perf.py; `label` is for the table, so
-// renaming one must not change which row means what.
-struct Tiling { const char* id; const char* label; const char* env; };
+// renaming one must not change which row means what. `kernel` is the name
+// grxblasGetLastSgemmKernel must report when the force takes effect.
+struct Tiling { const char* id; const char* label; const char* env; const char* kernel; };
 const Tiling kTilings[] = {
-  {"naive", "naive",     "GRXBLAS_SGEMM_NAIVE"},
-  {"rb",    "rb",        "GRXBLAS_SGEMM_RB"},
+  {"naive", "naive",     "GRXBLAS_SGEMM_NAIVE", "naive"},
+  {"rb",    "rb",        "GRXBLAS_SGEMM_RB",    "rb"},
   // "2d" is the 2x2 tile the rule selects at attention's shapes: the interior
   // variant, because m and n are whole tiles. The general bounds-checked
   // kernel is measured as "2d-g"; it is not what ships here.
-  {"2d",    "2d  (2x2)", "GRXBLAS_SGEMM_2D_I"},
-  {"2d-g",  "2d-g",      "GRXBLAS_SGEMM_2D"},
-  {"4x2",   "4x2",       "GRXBLAS_SGEMM_4X2"},
-  {"4x4",   "4x4",       "GRXBLAS_SGEMM_4X4"},
+  {"2d",    "2d  (2x2)", "GRXBLAS_SGEMM_2D_I", "2d-i"},
+  {"2d-g",  "2d-g",      "GRXBLAS_SGEMM_2D",   "2d"},
+  {"4x2",   "4x2",       "GRXBLAS_SGEMM_4X2",  "4x2"},
+  {"4x4",   "4x4",       "GRXBLAS_SGEMM_4X4",  "4x4"},
 };
 
 void clear_forces() {
@@ -92,6 +93,21 @@ struct Shape {
   int lda, ldb, ldc;
   long long sa, sb, sc;
 };
+
+// A force that falls back to the rule still produces a span and a correct
+// answer, so ask which kernel actually launched before trusting the row.
+bool check_kernel_name(grxblasHandle_t blas, const char* id, const char* want,
+                       int S, const Shape& sh) {
+  const char* ran = nullptr;
+  if (grxblasGetLastSgemmKernel(blas, &ran) != GRXBLAS_STATUS_SUCCESS)
+    ran = nullptr;
+  if (ran && !std::strcmp(ran, want)) return true;
+  char msg[160];
+  std::snprintf(msg, sizeof(msg), "S=%d %s: %s ran %s, not %s",
+                S, sh.name, id, ran ? ran : "nothing", want);
+  expect(false, msg);
+  return false;
+}
 
 // One measured run. Returns false when the probe could not produce a span this
 // bench is allowed to believe.
@@ -204,6 +220,7 @@ int main(int argc, char** argv) {
           expect(false, msg);
           continue;
         }
+        check_kernel_name(blas, kTilings[0].id, kTilings[0].kernel, S, sh);
         grxMemcpy(ref.data(), C.p, nc * 4, grxMemcpyDefault);
         rows.push_back({S, sh.name, "naive", "naive", sp, w, true});
       }
@@ -214,21 +231,7 @@ int main(int argc, char** argv) {
         if (!run_one(blas, sh, kTilings[t].env, A.p, B.p, C.p,
                      (grxCycleSlot*)slots.p, cap, occupancy, &sp, &w))
           continue;                     // unreachable tiling: not a failure
-        // The base row must be the interior kernel. A force that silently
-        // falls back to the general 2d would make every ratio below compare
-        // against a kernel the rule does not ship at these shapes.
-        if (!std::strcmp(kTilings[t].id, "2d")) {
-          const char* ran = nullptr;
-          if (grxblasGetLastSgemmKernel(blas, &ran) != GRXBLAS_STATUS_SUCCESS)
-            ran = nullptr;
-          if (!ran || std::strcmp(ran, "2d-i") != 0) {
-            char msg[160];
-            std::snprintf(msg, sizeof(msg),
-                          "S=%d %s: the 2d base ran %s, not 2d-i",
-                          S, sh.name, ran ? ran : "nothing");
-            expect(false, msg);
-          }
-        }
+        check_kernel_name(blas, kTilings[t].id, kTilings[t].kernel, S, sh);
         std::vector<float> got(nc, 0.0f);
         grxMemcpy(got.data(), C.p, nc * 4, grxMemcpyDefault);
         bool same = true;
