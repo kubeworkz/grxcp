@@ -39,8 +39,8 @@ ONLY=""
 # `if gate_wanted <key>; then`, so a full run executes every one and --only
 # skips the rest instead of stopping at them.
 GATE_KEYS=(phase0 unit e2e phase1 warp cg prof sanitize tensor
-           tensor_second_cta streams_overlap barrier cycles dxa ising texture
-           grxblas_build grxblas wakeword sgemm_rb grxdnn gelu attention_lib
+           tensor_second_cta streams_overlap barrier cycles dxa texture
+           grxblas_build grxblas wakeword sgemm_rb grxdnn ising gelu attention_lib
            phase6 sgemm_crossover block_cycles block_sgemm cross_library
            kernel_loops phase3 sgemv attention_stages perf phase4 host_matrix
            samples showcase conformance)
@@ -59,13 +59,13 @@ GATE_TITLES=(
   "BARRIER GATE: is __syncthreads() still surviving divergence"
   "CYCLE GATE: does the device cycle probe measure work"
   "DXA GATE: an asynchronous tile copy, checked element for element"
-  "ISING GATE: SIMT local fields and energies, bitwise against the CPU"
   "TEXTURE GATE: grx::tex2D against PyTorch's grid_sample"
   "grxBLAS: library builds"
   "GRXBLAS GATES: level 1, level 2, sgemm and GemmEx vs a CPU reference"
   "WAKE-WORD M2: fp16 DS-CNN, im2col + GemmEx + SIMT depthwise"
   "SGEMM_RB GATE: the register-blocked kernel against the reference one"
   "grxDNN GATE: softmax and layer norm vs a CPU reference"
+  "ISING GATE: SIMT and tensor paths, bitwise against the CPU"
   "GELU GATE: two forms against PyTorch, and the device's own erf and tanh"
   "ATTENTION GATE: grxdnnAttentionForward against PyTorch"
   "PHASE 6 EXIT GATE: a transformer block, end to end, against PyTorch"
@@ -120,6 +120,7 @@ gate_prereqs() {
     wakeword)                           echo grxdnn ;;
     sgemm_rb)                           echo grxdnn ;;
     grxdnn)                             echo grxblas_build ;;
+    ising)                              echo grxdnn ;;
     gelu)                               echo grxdnn ;;
     attention_lib)                      echo grxdnn ;;
     phase6)                             echo grxdnn ;;
@@ -616,23 +617,6 @@ else
 fi
 fi
 
-if gate_wanted ising; then
-echo
-echo "==> ISING GATE: SIMT local fields and energies, bitwise against the CPU"
-if [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
-  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
-else
-  "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" \
-    "$ROOT/tests/kernels/ising/kernel.cpp" -o "$BUILD/ising.vxbin" >/dev/null
-  $CXX $CXXFLAGS -I"$ROOT/tests/kernels/ising" \
-    -c "$ROOT/tests/kernels/ising/main.cpp" -o "$BUILD/ising_main.o"
-  $CXX "${OBJS[@]}" "$BUILD/ising_main.o" $LIBS -o "$BUILD/ising_gate"
-  rc=0
-  "$BUILD/ising_gate" "$BUILD/ising.vxbin" || rc=$?
-  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
-fi
-fi
-
 if gate_wanted texture; then
 echo
 echo "==> TEXTURE GATE: grx::tex2D against PyTorch's grid_sample"
@@ -805,6 +789,24 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+fi
+fi
+
+if gate_wanted ising; then
+echo
+echo "==> ISING GATE: SIMT and tensor paths, bitwise against the CPU"
+if [[ -z "$GRXGPU" || ! -d "$TOOLDIR/llvm-vortex" ]]; then
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+else
+  "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" --slot 1 \
+    "$ROOT/tests/kernels/ising/kernel.cpp" -o "$BUILD/ising.vxbin" >/dev/null
+  $CXX $CXXFLAGS -I"$ROOT/tests/kernels/ising" \
+    -c "$ROOT/tests/kernels/ising/main.cpp" -o "$BUILD/ising_main.o"
+  $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/ising_main.o" $LIBS \
+    -o "$BUILD/ising_gate"
+  rc=0
+  "$BUILD/ising_gate" "$BUILD/ising.vxbin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 fi
 fi
 

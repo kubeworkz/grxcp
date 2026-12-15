@@ -1,7 +1,7 @@
 # Batched Ising local-field kernel
 
-**Status: a co-design proposal. The SIMT path, CPU reference, and bitwise gate
-are built and pass on `simx` and `rtlsim`. The tensor path and the hardware
+**Status: a co-design proposal. The SIMT and tensor paths, the CPU reference,
+and the bitwise gate are built and pass on `simx` and `rtlsim`. The hardware
 requests are not built.** This note holds the GRXCP software plan. The hardware
 requests are in the grxgpu proposal
 `grxgpu/docs/proposals/ising_local_field_hardware.md`.
@@ -104,10 +104,10 @@ The wrapper selects one of two explicit engines:
   uses ordinary `grxMalloc` buffers. The wrapper runs it only when the caller
   asks for this path or explicitly permits it, and it reports that choice.
 
-The current GRXCP sysroot has `VX_CFG_TCU_INT8_ENABLE` off. The SIMT path
-can be built and tested on it now. The tensor path gate needs an installed
-sysroot with INT8 enabled (see the grxgpu proposal). There is no hidden
-fallback between the two paths.
+The tensor path gate needs an installed sysroot with `VX_CFG_TCU_INT8_ENABLE`
+enabled (see the grxgpu proposal). On a device that does not report INT8, the
+gate says so and skips only the tensor cases. There is no hidden fallback
+between the two paths.
 
 ## 4. GRXCP software plan
 
@@ -121,8 +121,8 @@ fallback between the two paths.
    each other. Test the overflow refusal, the half-step quantization bound,
    the missing-INT8 refusal, and the analog-flag refusal. Run on `simx` and
    `rtlsim` and require parity. Report timing with the backend and timing
-   flag; make no wall-clock claim without silicon data. The SIMT gate is in
-   `tests/kernels/ising/` and passes on both backends.
+   flag; make no wall-clock claim without silicon data. The SIMT and tensor
+   paths are in `tests/kernels/ising/` and pass on both backends.
 4. **Boundary.** GRXCP does not patch grxgpu source. The sysroot, TCU/DXA
    validation, and concurrency requests go through the grxgpu proposal.
 

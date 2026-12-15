@@ -516,10 +516,15 @@ which reads back the device-config-register writes the mock driver captured:
 that half says the registers hold what they should, this half says the engine
 does what the registers say.
 
-`tests/kernels/ising/` is the SIMT Ising gate: one warp per candidate computes
-`F = J * S` and reduces the doubled energy with native shuffles. The host
-checks every int32 field and int64 energy bit for bit against an exact integer
-CPU reference. It runs on `simx` and `rtlsim` and needs no tensor unit.
+`tests/kernels/ising/` is the Ising gate. The SIMT path uses one warp per
+candidate to compute `F = J * S` and reduce the doubled energy with native
+shuffles. The tensor path calls `grxblasGemmEx` with int8 inputs and int32
+output for `F`, then a second kernel reduces `E2` with the same shuffle. Both
+paths check every int32 field and int64 energy bit for bit against one exact
+integer CPU reference. The module links in slot 1 so it can sit beside the
+grxBLAS image in slot 0. The gate runs on `simx` and `rtlsim`; the tensor path
+needs a sysroot built with `VX_CFG_TCU_INT8_ENABLE`, and the gate says so when
+it skips that path.
 
 `tests/kernels/wmma/` is the tensor gate: one WMMA tile through
 `grx::wmma`, compared **exactly** against a CPU reference. The host asks the
