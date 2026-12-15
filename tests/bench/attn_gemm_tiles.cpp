@@ -214,6 +214,21 @@ int main(int argc, char** argv) {
         if (!run_one(blas, sh, kTilings[t].env, A.p, B.p, C.p,
                      (grxCycleSlot*)slots.p, cap, occupancy, &sp, &w))
           continue;                     // unreachable tiling: not a failure
+        // The base row must be the interior kernel. A force that silently
+        // falls back to the general 2d would make every ratio below compare
+        // against a kernel the rule does not ship at these shapes.
+        if (!std::strcmp(kTilings[t].id, "2d")) {
+          const char* ran = nullptr;
+          if (grxblasGetLastSgemmKernel(blas, &ran) != GRXBLAS_STATUS_SUCCESS)
+            ran = nullptr;
+          if (!ran || std::strcmp(ran, "2d-i") != 0) {
+            char msg[160];
+            std::snprintf(msg, sizeof(msg),
+                          "S=%d %s: the 2d base ran %s, not 2d-i",
+                          S, sh.name, ran ? ran : "nothing");
+            expect(false, msg);
+          }
+        }
         std::vector<float> got(nc, 0.0f);
         grxMemcpy(got.data(), C.p, nc * 4, grxMemcpyDefault);
         bool same = true;
