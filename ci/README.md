@@ -529,6 +529,28 @@ the tensor path
 needs a sysroot built with `VX_CFG_TCU_INT8_ENABLE`, and the gate says so when
 it skips that path.
 
+`tests/graph/block_fusion.cpp` is the graph-ingestion and fusion prototype for
+the transformer block. It builds a small tensor graph for the block, runs it
+through existing grxBLAS and grxDNN primitives, and fuses three patterns:
+per-head QKV bias adds become one batched launch, MLP bias plus GELU becomes
+one launch, and causal mask plus softmax becomes one launch. The prototype
+kernels live in `tests/graph/block_fusion_kernels.cpp` with their shared ABI in
+`tests/graph/block_fusion_abi.h`; they are built in slot 1 beside the shared
+library image in slot 0. The fused graph is checked against the unfused block
+bit for bit at every observable stage and against the PyTorch reference in
+`tests/libs/block_ref.bin` within the same tolerance as the phase 6 gate. Each
+launch is probed with `grxCycleSlot` regions, and the gate reports launch
+count, summed launch spans, and (when MCYCLE restarts per launch) launch
+preamble for both graphs. The full three-case sweep and full-block cycle
+measurement run on simx. On rtlsim the gate runs a bounded fusion micrograph
+(one QKV-bias group, one bias+GELU pair, and one causal attention block) that
+checks all three fused kernels bitwise against the unfused primitives and
+measures their launch spans. A full 20-plus-launch block takes many minutes per
+replay on RTL, so repeating the block twice sits outside the tier-2 budget.
+MCYCLE is calibrated with four identical launches; the launch preamble is
+reported only where MCYCLE restarts per launch (simx) and is `-1` on rtlsim,
+where the counter is cumulative.
+
 `tests/kernels/wmma/` is the tensor gate: one WMMA tile through
 `grx::wmma`, compared **exactly** against a CPU reference. The host asks the
 device for its tile shape rather than assuming one, and cross-checks the warp

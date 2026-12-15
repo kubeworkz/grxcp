@@ -61,6 +61,9 @@
   co-design proposal with the SIMT and tensor paths built**: quantized Ising
   math and precision, the GRXCP software plan, and the hardware requests placed
   in grxgpu
+- [Graph-ingestion and fusion prototype](designs/graph_fusion_prototype.md) —
+  **a prototype built and gated on simx and rtlsim**: the tensor graph, the
+  three fusion rules, the launch-cycle estimate and measurements, and the gates
 
 ## Libraries
 

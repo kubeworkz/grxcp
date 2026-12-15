@@ -41,7 +41,7 @@ ONLY=""
 GATE_KEYS=(phase0 unit e2e phase1 warp cg prof sanitize tensor
            tensor_second_cta streams_overlap barrier cycles dxa texture
            grxblas_build grxblas wakeword sgemm_rb grxdnn ising gelu attention_lib
-           phase6 sgemm_crossover block_cycles block_sgemm cross_library
+           phase6 graph_fusion sgemm_crossover block_cycles block_sgemm cross_library
            kernel_loops phase3 sgemv attention_stages perf phase4 host_matrix
            samples showcase conformance)
 GATE_TITLES=(
@@ -69,6 +69,7 @@ GATE_TITLES=(
   "GELU GATE: two forms against PyTorch, and the device's own erf and tanh"
   "ATTENTION GATE: grxdnnAttentionForward against PyTorch"
   "PHASE 6 EXIT GATE: a transformer block, end to end, against PyTorch"
+  "GRAPH FUSION: batched QKV bias, bias+GELU, mask+softmax, and launch cycles"
   "SGEMM CROSSOVER GATE: is the kernel-selection rule still right"
   "BLOCK CYCLES: where a transformer block's cycles actually go"
   "BLOCK SGEMM IN SITU: is the kernel rule right where the GEMMs live"
@@ -124,6 +125,7 @@ gate_prereqs() {
     gelu)                               echo grxdnn ;;
     attention_lib)                      echo grxdnn ;;
     phase6)                             echo grxdnn ;;
+    graph_fusion)                       echo grxdnn ;;
     sgemm_crossover)                    echo grxdnn ;;
     block_cycles)                       echo grxdnn ;;
     block_sgemm)                        echo block_cycles ;;
@@ -887,6 +889,30 @@ if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
     "$BUILD/test_grxdnn_block.o" $LIBS -o "$BUILD/test_grxdnn_block"
   rc=0
   "$BUILD/test_grxdnn_block" "$ROOT/tests/libs/block_ref.bin" || rc=$?
+  [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
+else
+  skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
+fi
+fi
+
+if gate_wanted graph_fusion; then
+echo
+echo "==> GRAPH FUSION PROTOTYPE: batched QKV bias, bias+GELU, mask+softmax"
+# The block graph is built once, then a fusion pass rewrites it. The same
+# block_ref.bin shapes check the fused path bit for bit against the unfused
+# block and against PyTorch, and probe each launch to measure the launch count,
+# span sum and (where MCYCLE restarts per launch) the launch preamble.
+if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
+  "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" --slot 1 \
+    "$ROOT/tests/graph/block_fusion_kernels.cpp" \
+    -o "$BUILD/block_fusion_kernels.vxbin" >/dev/null
+  $CXX $CXXFLAGS -I"$ROOT/src/runtime" -I"$ROOT/tests/graph" \
+    -c "$ROOT/tests/graph/block_fusion.cpp" -o "$BUILD/block_fusion.o"
+  $CXX "${OBJS[@]}" "$BUILD/grxblas.o" "$BUILD/grxdnn.o" \
+    "$BUILD/block_fusion.o" $LIBS -o "$BUILD/block_fusion"
+  rc=0
+  "$BUILD/block_fusion" "$ROOT/tests/libs/block_ref.bin" \
+    "$BUILD/block_fusion_kernels.vxbin" || rc=$?
   [[ $rc -eq 0 || $rc -eq 77 ]] || exit $rc
 else
   skip_gate "SKIPPED: needs --grxgpu <path> and a device toolchain in $TOOLDIR."
