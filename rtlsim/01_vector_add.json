@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "sample": "01_vector_add",
+  "source": {
+    "path": "tests/cuda_samples/01_vector_add.cu",
+    "sha256": "840095fe843fe62cfc7c74474e1970e6152c170763c23b94748e4a79349c21a2"
+  },
+  "backend": "rtlsim",
+  "build": {
+    "sha": "317b317554dcf2337c514c7068b98d99027502ae",
+    "dirty": false
+  },
+  "grxcc": {
+    "sha256": "ba96cd6ce3478d72e7307e461b865845414f510158cd0241e0a92324a6df328c"
+  },
+  "sysroot": {
+    "version": "3.0",
+    "device_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1",
+    "toolchain": "clang version 20.1.8 (https://github.com/vortexgpgpu/llvm.git 4c836512a60c0b965bb298104e084cd0f07ca962)"
+  },
+  "device": {
+    "index": 0,
+    "name": "GRX-G100 (rtlsim)",
+    "backend": "rtlsim",
+    "parentDevice": null,
+    "computeCapability": "10.0",
+    "warpSize": 4,
+    "warpsPerSM": 16,
+    "multiProcessorCount": 1,
+    "clusterCount": 1,
+    "socketSize": 1,
+    "issueWidth": 4,
+    "maxThreadsPerBlock": 64,
+    "totalGlobalMem": 4294967296,
+    "sharedMemPerSM": 16384,
+    "cacheLineSize": 64,
+    "clockRateMHz": 400,
+    "peakMemoryBandwidthMBs": 460000,
+    "unifiedAddressing": false,
+    "managedMemory": false,
+    "capabilities": "launch streams events memcpy gemm tensor async-copy cooperative",
+    "warpShuffleIsEmulated": false,
+    "eventTimingIsDeviceSide": false,
+    "constantMemoryIsGlobal": true,
+    "analogGemm": {
+      "emulated": false,
+      "tilePresent": false,
+      "activationBits": null,
+      "weightBits": null,
+      "adcBits": null,
+      "adcShift": null,
+      "seed": null,
+      "impairments": null,
+      "impairmentsImplemented": 0,
+      "thermalSigmaQ8": null,
+      "shotCoefficientQ8": null,
+      "programmingSigmaQ8": null,
+      "driftSigmaQ8": null,
+      "driftLog2Shots": null,
+      "driftClampQ8": null,
+      "crosstalkQ8": null,
+      "loopModes": null,
+      "calibrationValid": null,
+      "tileRows": null,
+      "tileCols": null,
+      "operandBits": null,
+      "accumulatorBits": null,
+      "gemmIndex": null
+    }
+  },
+  "recorded_at": "2026-12-15T01:33:59Z",
+  "result": {
+    "exit_code": 0,
+    "pass": true,
+    "mark": "PASSED  vectorAdd, 5000 elements",
+    "stdout": "CONFIGS: num_threads=4, num_warps=16, num_cores=1, num_clusters=1, socket_size=1, local_mem_base=0xffff0000, num_barriers=8\nPASSED  vectorAdd, 5000 elements\n",
+    "stderr": ""
+  },
+  "launches": [
+    {
+      "name": "vectorAdd",
+      "cycles": 43348
+    }
+  ],
+  "trace": {
+    "path": "01_vector_add.trace.json",
+    "sha256": "b101f616cb370607f091affb8ae9030a8ed68556acc31092274b14121914d8c7"
+  }
+}

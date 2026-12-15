@@ -1,0 +1,13 @@
+{"displayTimeUnit":"ns","traceEvents":[
+{"ph":"M","pid":1,"name":"process_name","args":{"name":"GRX-G100 (rtlsim)  [x-axis: host clock, which on this backend measures the simulator]"}},
+{"ph":"M","pid":1,"tid":1,"name":"thread_name","args":{"name":"stream 0x59c21b226000"}},
+{"ph":"M","pid":1,"tid":2,"name":"thread_name","args":{"name":"stream 0x59c21b226570"}},
+{"ph":"X","pid":1,"tid":1,"cat":"memcpy","name":"h2d","ts":0.000,"dur":7454.941,"args":{"bytes":"2048"}},
+{"ph":"X","pid":1,"tid":1,"cat":"launch","name":"scale","ts":14194.439,"dur":7218135.263,"args":{"grid":"16.1.1","block":"32.1.1","shared bytes":"0","device.active_warps":153127,"device.branches":672,"device.cycles":9753,"device.divergence":0,"device.ifetches":4977,"device.instr_alu":2464,"device.instr_fpu":128,"device.instr_lsu":928,"device.instr_sfu":1456,"device.instr_tcu":0,"device.instrs":4976,"device.issued_threads":19904,"device.issued_warps":4976,"device.loads":2624,"device.sched_idle":105364,"device.stall_alu":0,"device.stall_fetch":20,"device.stall_fpu":0,"device.stall_ibuf":0,"device.stall_lsu":0,"device.stall_opds":176,"device.stall_scrb":25574,"device.stall_sfu":0,"device.stall_tcu":0,"device.stalled_warps":114477,"device.stores":1088}},
+{"ph":"C","pid":1,"name":"device cycles","ts":14194.439,"args":{"cycles":9753}},
+{"ph":"C","pid":1,"name":"device cycles","ts":7232329.702,"args":{"cycles":0}},
+{"ph":"X","pid":1,"tid":2,"cat":"launch","name":"shift","ts":7240105.216,"dur":6662921.370,"args":{"grid":"16.1.1","block":"32.1.1","shared bytes":"0","device.active_warps":150319,"device.branches":672,"device.cycles":9587,"device.divergence":0,"device.ifetches":4977,"device.instr_alu":2464,"device.instr_fpu":128,"device.instr_lsu":928,"device.instr_sfu":1456,"device.instr_tcu":0,"device.instrs":4976,"device.issued_threads":19904,"device.issued_warps":4976,"device.loads":2624,"device.sched_idle":105218,"device.stall_alu":0,"device.stall_fetch":23,"device.stall_fpu":0,"device.stall_ibuf":0,"device.stall_lsu":0,"device.stall_opds":176,"device.stall_scrb":24385,"device.stall_sfu":0,"device.stall_tcu":0,"device.stalled_warps":116063,"device.stores":1088}},
+{"ph":"C","pid":1,"name":"device cycles","ts":7240105.216,"args":{"cycles":9587}},
+{"ph":"C","pid":1,"name":"device cycles","ts":13903026.586,"args":{"cycles":0}},
+{"ph":"X","pid":1,"tid":2,"cat":"memcpy","name":"d2h","ts":13913830.706,"dur":19313.003,"args":{"bytes":"2048"}}
+]}

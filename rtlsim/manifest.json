@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "backend": "rtlsim",
+  "build": {
+    "sha": "317b317554dcf2337c514c7068b98d99027502ae",
+    "dirty": false
+  },
+  "grxcc": {
+    "sha256": "ba96cd6ce3478d72e7307e461b865845414f510158cd0241e0a92324a6df328c"
+  },
+  "sysroot": {
+    "version": "3.0",
+    "device_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1",
+    "toolchain": "clang version 20.1.8 (https://github.com/vortexgpgpu/llvm.git 4c836512a60c0b965bb298104e084cd0f07ca962)"
+  },
+  "created_at": "2026-12-15T01:47:10Z",
+  "items": [
+    {
+      "name": "01_vector_add",
+      "kind": "sample",
+      "pass": true,
+      "mark": "PASSED  vectorAdd, 5000 elements",
+      "record": "01_vector_add.json",
+      "record_sha256": "4a24c5a46cac8acb67c16bb100ac0776243db3a0521b481dc37c86d421d2e0e1",
+      "trace": "01_vector_add.trace.json",
+      "trace_sha256": "b101f616cb370607f091affb8ae9030a8ed68556acc31092274b14121914d8c7"
+    },
+    {
+      "name": "02_matrix_mul_shared",
+      "kind": "sample",
+      "pass": true,
+      "mark": "PASSED  matrixMul 16x16 through shared memory",
+      "record": "02_matrix_mul_shared.json",
+      "record_sha256": "83a556c67988f120db102f0a806c90c836342f8d0997849345e376aa15488014",
+      "trace": "02_matrix_mul_shared.trace.json",
+      "trace_sha256": "90e133721dc8de4ab17aaf34169211c095bd1860252972bac794116806014089"
+    },
+    {
+      "name": "04_warp_shuffle_reduce",
+      "kind": "sample",
+      "pass": true,
+      "mark": "PASSED  warp shuffle reduction, 16 warps of 4 lanes",
+      "record": "04_warp_shuffle_reduce.json",
+      "record_sha256": "e6834804d6327e1084ed13db1ac4eb2acf216f01c3f9e995d73b0dfb140ae00a",
+      "trace": "04_warp_shuffle_reduce.trace.json",
+      "trace_sha256": "aa7fa3c039cb41267a4bb363b1a519d46f38c1bdb1ce1ae91f7a1e2e73718ebf"
+    },
+    {
+      "name": "05_transpose_shared",
+      "kind": "sample",
+      "pass": true,
+      "mark": "PASSED  transpose 16x16 through a padded shared tile",
+      "record": "05_transpose_shared.json",
+      "record_sha256": "8c97d9330d3f63dfe3d3f1b1144888c5c1b271b04c57ee252d411f6b5923c59f",
+      "trace": "05_transpose_shared.trace.json",
+      "trace_sha256": "1b61e0f60c54aaa5b82f183d8460812bec18c3a659fcabd9a5198f3c25f5e703"
+    },
+    {
+      "name": "07_streams_events",
+      "kind": "sample",
+      "pass": true,
+      "mark": "PASSED  two streams ordered by an event (20290.514 ms elapsed)",
+      "record": "07_streams_events.json",
+      "record_sha256": "22e596604268caae76be83e458d9e66c4684efc1259cf4ea187306481c5dbbed",
+      "trace": "07_streams_events.trace.json",
+      "trace_sha256": "b4ee6e0f08140c6ed388cbca6889161340e6ab3d51375d33433ed0cfac79b62f"
+    },
+    {
+      "name": "10_cooperative_groups",
+      "kind": "sample",
+      "pass": true,
+      "mark": "PASSED  cooperative-groups tile reduction, 8 tiles of 4",
+      "record": "10_cooperative_groups.json",
+      "record_sha256": "290fbbc34f02aeb4e7aac69112bc1d1db25c3cff7caf8897b6bf9c27a829e726",
+      "trace": "10_cooperative_groups.trace.json",
+      "trace_sha256": "7692f424994c434c4d83b4b71d637e23c9563031037e91db1251fb793c52d37f"
+    },
+    {
+      "name": "library_gemm_cycles",
+      "kind": "library",
+      "pass": false,
+      "mark": "FAILED (1)",
+      "record": "library_gemm_cycles.json",
+      "record_sha256": "2c0ead19cd4bc97a069d04616debe80033be2af7dd6e18da950b366159dbf749",
+      "trace": "library_gemm_cycles.trace.json",
+      "trace_sha256": "21ba41e160c0fe39163cb84d05ef1aec6e3dc8037d8d74bd0d716c407d2804e9"
+    },
+    {
+      "name": "sanitizer_oob_write",
+      "kind": "sanitizer",
+      "pass": true,
+      "mark": "grx-sanitize: 1 finding",
+      "record": "sanitizer_oob_write.json",
+      "record_sha256": "3b05f3b73956681f959701d3ae11dfc854126e236e6f252721936313c11d1c83",
+      "trace": "sanitizer_oob_write.trace.json",
+      "trace_sha256": "e113ed12f1df1f4aed163a1ecd301d7da1a6b90094dcac1b65353619d8c08daa"
+    }
+  ]
+}

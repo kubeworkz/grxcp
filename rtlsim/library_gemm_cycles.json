@@ -1,0 +1,157 @@
+{
+  "schema": 1,
+  "sample": "library_gemm_cycles",
+  "source": {
+    "path": "tests/bench/gemm_cycles.cpp",
+    "sha256": "cbbaabdfb80144202ef7b59ca3e200229b75732bcfe822f31b7822d6ba632877"
+  },
+  "backend": "rtlsim",
+  "build": {
+    "sha": "317b317554dcf2337c514c7068b98d99027502ae",
+    "dirty": false
+  },
+  "grxcc": {
+    "sha256": "ba96cd6ce3478d72e7307e461b865845414f510158cd0241e0a92324a6df328c"
+  },
+  "sysroot": {
+    "version": "3.0",
+    "device_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1",
+    "toolchain": "clang version 20.1.8 (https://github.com/vortexgpgpu/llvm.git 4c836512a60c0b965bb298104e084cd0f07ca962)"
+  },
+  "device": {
+    "index": 0,
+    "name": "GRX-G100 (rtlsim)",
+    "backend": "rtlsim",
+    "parentDevice": null,
+    "computeCapability": "10.0",
+    "warpSize": 4,
+    "warpsPerSM": 16,
+    "multiProcessorCount": 1,
+    "clusterCount": 1,
+    "socketSize": 1,
+    "issueWidth": 4,
+    "maxThreadsPerBlock": 64,
+    "totalGlobalMem": 4294967296,
+    "sharedMemPerSM": 16384,
+    "cacheLineSize": 64,
+    "clockRateMHz": 400,
+    "peakMemoryBandwidthMBs": 460000,
+    "unifiedAddressing": false,
+    "managedMemory": false,
+    "capabilities": "launch streams events memcpy gemm tensor async-copy cooperative",
+    "warpShuffleIsEmulated": false,
+    "eventTimingIsDeviceSide": false,
+    "constantMemoryIsGlobal": true,
+    "analogGemm": {
+      "emulated": false,
+      "tilePresent": false,
+      "activationBits": null,
+      "weightBits": null,
+      "adcBits": null,
+      "adcShift": null,
+      "seed": null,
+      "impairments": null,
+      "impairmentsImplemented": 0,
+      "thermalSigmaQ8": null,
+      "shotCoefficientQ8": null,
+      "programmingSigmaQ8": null,
+      "driftSigmaQ8": null,
+      "driftLog2Shots": null,
+      "driftClampQ8": null,
+      "crosstalkQ8": null,
+      "loopModes": null,
+      "calibrationValid": null,
+      "tileRows": null,
+      "tileCols": null,
+      "operandBits": null,
+      "accumulatorBits": null,
+      "gemmIndex": null
+    }
+  },
+  "recorded_at": "2026-12-15T01:45:59Z",
+  "result": {
+    "exit_code": 1,
+    "pass": false,
+    "mark": "FAILED (1)",
+    "stdout": "CONFIGS: num_threads=4, num_warps=16, num_cores=1, num_clusters=1, socket_size=1, local_mem_base=0xffff0000, num_barriers=8\nGRX-G100 (rtlsim): 1 SMs, warp 4, 400 MHz\nsgemm v0: one thread per output element, no blocking.  GemmEx: 8x4x8 tensor tiles, DMA-staged, single buffered\nshape          sgemm cyc/elem GemmEx cyc/elem    speedup\n 16x 16x 16           40.4           33.0      1.22x\n 16x 16x 32           62.8           43.0      1.46x\n 16x 16x 64          107.5           57.5      1.87x\n 32x 32x 32           51.8           30.6      1.69x\n 32x 32x 64           93.6           46.5      2.01x\nis the measurement sound:\n  ok    every shape produced a measurement\n  ok    cost per element grows with k\n        cycles per MAC across the k sweep: 2.52 -> 1.68\n  ok    cost per multiply-add is roughly constant, as an unblocked loop should be\n\n  Baseline: 40.4 cycles per output element at 16x16x16, on GRX-G100 (rtlsim) with 1 SM\n  and a 4-lane warp. A cycle count from a simulator is what the MODEL does: the right\n  thing to compare kernels with, the wrong thing to quote as hardware.\n\nPHASE 3 EXIT GATE: GemmEx at no more than a fifth of sgemm's cycles per element\n         16x 16x 16  1.22x  (not gated: 8 tiles for 16 warp slots -- the tensor path cannot fill this core)\n         16x 16x 32  1.46x  (not gated: 8 tiles for 16 warp slots -- the tensor path cannot fill this core)\n         16x 16x 64  1.87x  (not gated: 8 tiles for 16 warp slots -- the tensor path cannot fill this core)\n  ok    the tensor path was measured at every shape\n        worst speedup among the 2 shape(s) that fill the core: 1.69x   (3 starved, listed above)\n        against the REFERENCE sgemm, the same shapes: 8.15x\n  FAIL  GemmEx costs at most a fifth of sgemm per output element\n        NOT MET at 1.69x, and recorded rather than adjusted: the tensor path is unchanged and the SIMT kernel it is\n        measured against got 4.82x faster. See the note in this file.\nFAILED (1)\n",
+    "stderr": ""
+  },
+  "launches": [
+    {
+      "name": "sgemm_shape",
+      "cycles": 2291
+    },
+    {
+      "name": "hgemm_tcu_shape",
+      "cycles": 2334
+    },
+    {
+      "name": "igemm_tcu_shape",
+      "cycles": 2320
+    },
+    {
+      "name": "sgemm_2d_i",
+      "cycles": 15680
+    },
+    {
+      "name": "sgemm",
+      "cycles": 41809
+    },
+    {
+      "name": "hgemm_tcu",
+      "cycles": 13381
+    },
+    {
+      "name": "sgemm_2d_i",
+      "cycles": 21447
+    },
+    {
+      "name": "sgemm",
+      "cycles": 70619
+    },
+    {
+      "name": "hgemm_tcu",
+      "cycles": 15839
+    },
+    {
+      "name": "sgemm_2d_i",
+      "cycles": 32913
+    },
+    {
+      "name": "sgemm",
+      "cycles": 127396
+    },
+    {
+      "name": "hgemm_tcu",
+      "cycles": 19632
+    },
+    {
+      "name": "sgemm_2d_i",
+      "cycles": 58379
+    },
+    {
+      "name": "sgemm",
+      "cycles": 261109
+    },
+    {
+      "name": "hgemm_tcu",
+      "cycles": 37171
+    },
+    {
+      "name": "sgemm_2d_i",
+      "cycles": 101055
+    },
+    {
+      "name": "sgemm",
+      "cycles": 484053
+    },
+    {
+      "name": "hgemm_tcu",
+      "cycles": 53386
+    }
+  ],
+  "trace": {
+    "path": "library_gemm_cycles.trace.json",
+    "sha256": "21ba41e160c0fe39163cb84d05ef1aec6e3dc8037d8d74bd0d716c407d2804e9"
+  }
+}

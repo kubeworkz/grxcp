@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "created_at": "2026-12-15T01:48:43Z",
+  "backends": {
+    "rtlsim": {
+      "manifest": "rtlsim/manifest.json",
+      "sha256": "59f9beb1a63617dc1cde4d79431ab573920d44e6b539d26cdd41b170e55c46c3"
+    },
+    "simx": {
+      "manifest": "simx/manifest.json",
+      "sha256": "8560f89c6605a2a5186509fae3d1b6ecf373433590de8f9be3d8a8a43e155f46"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{"displayTimeUnit":"ns","traceEvents":[
+{"ph":"M","pid":1,"name":"process_name","args":{"name":"GRX-G100 (simx)  [x-axis: host clock, which on this backend measures the simulator]"}},
+{"ph":"M","pid":1,"tid":1,"name":"thread_name","args":{"name":"null stream"}},
+{"ph":"X","pid":1,"tid":1,"cat":"memcpy","name":"h2d","ts":0.000,"dur":147.125,"args":{"bytes":"1024"}},
+{"ph":"X","pid":1,"tid":1,"cat":"memcpy","name":"h2d","ts":199.167,"dur":42.678,"args":{"bytes":"1024"}},
+{"ph":"X","pid":1,"tid":1,"cat":"launch","name":"matrixMulCUDA","ts":334.259,"dur":330613.223,"args":{"grid":"4.4.1","block":"4.4.1","shared bytes":"0","device.active_warps":380410,"device.branches":736,"device.cycles":24692,"device.divergence":0,"device.ifetches":11056,"device.instr_alu":4576,"device.instr_fpu":1152,"device.instr_lsu":3808,"device.instr_sfu":1520,"device.instr_tcu":0,"device.instrs":11056,"device.issued_threads":44224,"device.issued_warps":11056,"device.loads":12096,"device.sched_idle":13568,"device.stall_alu":865,"device.stall_fetch":68,"device.stall_fpu":1714,"device.stall_ibuf":0,"device.stall_lsu":10474,"device.stall_opds":1264,"device.stall_scrb":56448,"device.stall_sfu":6439,"device.stall_tcu":0,"device.stalled_warps":314603,"device.stores":3136}},
+{"ph":"C","pid":1,"name":"device cycles","ts":334.259,"args":{"cycles":24692}},
+{"ph":"C","pid":1,"name":"device cycles","ts":330947.482,"args":{"cycles":0}},
+{"ph":"X","pid":1,"tid":1,"cat":"memcpy","name":"d2h","ts":331208.345,"dur":68.919,"args":{"bytes":"1024"}}
+]}
