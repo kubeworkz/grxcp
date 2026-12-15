@@ -10,121 +10,121 @@
     {
       "seq": 8,
       "region": "scores GEMM",
-      "span": 7379,
+      "span": 5937,
       "warps": 16
     },
     {
       "seq": 8,
       "region": "causal mask",
-      "span": 6480,
+      "span": 5071,
       "warps": 32
     },
     {
       "seq": 8,
       "region": "softmax",
-      "span": 17698,
+      "span": 14344,
       "warps": 32
     },
     {
       "seq": 8,
       "region": "out GEMM",
-      "span": 7305,
+      "span": 5729,
       "warps": 16
     },
     {
       "seq": 8,
       "region": "TOTAL",
-      "span": 38862,
+      "span": 31081,
       "warps": 0
     },
     {
       "seq": 16,
       "region": "scores GEMM",
-      "span": 29979,
+      "span": 23114,
       "warps": 64
     },
     {
       "seq": 16,
       "region": "causal mask",
-      "span": 13560,
+      "span": 10808,
       "warps": 64
     },
     {
       "seq": 16,
       "region": "softmax",
-      "span": 48488,
+      "span": 37905,
       "warps": 64
     },
     {
       "seq": 16,
       "region": "out GEMM",
-      "span": 23426,
+      "span": 17622,
       "warps": 32
     },
     {
       "seq": 16,
       "region": "TOTAL",
-      "span": 115453,
+      "span": 89449,
       "warps": 0
     },
     {
       "seq": 32,
       "region": "scores GEMM",
-      "span": 107316,
+      "span": 88796,
       "warps": 256
     },
     {
       "seq": 32,
       "region": "causal mask",
-      "span": 29521,
+      "span": 23296,
       "warps": 128
     },
     {
       "seq": 32,
       "region": "softmax",
-      "span": 151407,
+      "span": 113296,
       "warps": 128
     },
     {
       "seq": 32,
       "region": "out GEMM",
-      "span": 76616,
+      "span": 57930,
       "warps": 64
     },
     {
       "seq": 32,
       "region": "TOTAL",
-      "span": 364860,
+      "span": 283318,
       "warps": 0
     },
     {
       "seq": 64,
       "region": "scores GEMM",
-      "span": 419798,
+      "span": 337836,
       "warps": 1024
     },
     {
       "seq": 64,
       "region": "causal mask",
-      "span": 68090,
+      "span": 52798,
       "warps": 256
     },
     {
       "seq": 64,
       "region": "softmax",
-      "span": 527204,
+      "span": 395299,
       "warps": 256
     },
     {
       "seq": 64,
       "region": "out GEMM",
-      "span": 271783,
+      "span": 197013,
       "warps": 128
     },
     {
       "seq": 64,
       "region": "TOTAL",
-      "span": 1286875,
+      "span": 982946,
       "warps": 0
     }
   ]

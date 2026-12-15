@@ -1,37 +1,246 @@
 {
   "bench": "block_cycles",
-  "config": {"sgemm": "naive"},
-  "device": {"name": "GRX-G100 (simx)", "sms": 1, "warp": 4, "mhz": 400},
+  "config": {
+    "sgemm": "naive"
+  },
+  "device": {
+    "name": "GRX-G100 (simx)",
+    "sms": 1,
+    "warp": 4,
+    "mhz": 400
+  },
   "shapes": [
-    {"seq": 8, "dim": 16, "heads": 2, "ff": 64,
-     "stages": [
-       {"name": "layernorm 1", "span": 6818, "preamble": 5454, "launches": 1, "warps": 8, "maxLive": 8, "valid": true},
-       {"name": "qkv proj (3 GEMMs)", "span": 55518, "preamble": 35158, "launches": 3, "warps": 32, "maxLive": 16, "valid": true},
-       {"name": "qkv bias (3 x H)", "span": 8534, "preamble": 30795, "launches": 6, "warps": 8, "maxLive": 8, "valid": true},
-       {"name": "attention (2 GEMMs+mask+softmax)", "span": 32407, "preamble": 44221, "launches": 4, "warps": 96, "maxLive": 16, "valid": true},
-       {"name": "out proj (H GEMMs)", "span": 23216, "preamble": 22810, "launches": 2, "warps": 32, "maxLive": 16, "valid": true},
-       {"name": "bias", "span": 1727, "preamble": 5062, "launches": 1, "warps": 8, "maxLive": 8, "valid": true},
-       {"name": "residual (saxpy)", "span": 3413, "preamble": 10883, "launches": 1, "warps": 32, "maxLive": 16, "valid": true},
-       {"name": "layernorm 2", "span": 6928, "preamble": 5062, "launches": 1, "warps": 8, "maxLive": 8, "valid": true},
-       {"name": "mlp GEMM 1 (D->F)", "span": 74652, "preamble": 11762, "launches": 1, "warps": 128, "maxLive": 16, "valid": true},
-       {"name": "bias", "span": 3590, "preamble": 5231, "launches": 1, "warps": 8, "maxLive": 8, "valid": true},
-       {"name": "gelu", "span": 20175, "preamble": 5294, "launches": 1, "warps": 8, "maxLive": 8, "valid": true},
-       {"name": "mlp GEMM 2 (F->D)", "span": 59989, "preamble": 11405, "launches": 1, "warps": 32, "maxLive": 16, "valid": true}
-     ]},
-    {"seq": 16, "dim": 16, "heads": 2, "ff": 64,
-     "stages": [
-       {"name": "layernorm 1", "span": 10170, "preamble": 11258, "launches": 1, "warps": 16, "maxLive": 16, "valid": true},
-       {"name": "qkv proj (3 GEMMs)", "span": 111640, "preamble": 34215, "launches": 3, "warps": 64, "maxLive": 16, "valid": true},
-       {"name": "qkv bias (3 x H)", "span": 17258, "preamble": 68388, "launches": 6, "warps": 16, "maxLive": 16, "valid": true},
-       {"name": "attention (2 GEMMs+mask+softmax)", "span": 109933, "preamble": 45883, "launches": 4, "warps": 256, "maxLive": 16, "valid": true},
-       {"name": "out proj (H GEMMs)", "span": 47176, "preamble": 22810, "launches": 2, "warps": 64, "maxLive": 16, "valid": true},
-       {"name": "bias", "span": 3336, "preamble": 11398, "launches": 1, "warps": 16, "maxLive": 16, "valid": true},
-       {"name": "residual (saxpy)", "span": 7408, "preamble": 10895, "launches": 1, "warps": 64, "maxLive": 16, "valid": true},
-       {"name": "layernorm 2", "span": 11371, "preamble": 11736, "launches": 1, "warps": 16, "maxLive": 16, "valid": true},
-       {"name": "mlp GEMM 1 (D->F)", "span": 143216, "preamble": 11405, "launches": 1, "warps": 256, "maxLive": 16, "valid": true},
-       {"name": "bias", "span": 6776, "preamble": 11327, "launches": 1, "warps": 16, "maxLive": 16, "valid": true},
-       {"name": "gelu", "span": 39001, "preamble": 11302, "launches": 1, "warps": 16, "maxLive": 16, "valid": true},
-       {"name": "mlp GEMM 2 (F->D)", "span": 120307, "preamble": 11405, "launches": 1, "warps": 64, "maxLive": 16, "valid": true}
-     ]}
+    {
+      "seq": 8,
+      "dim": 16,
+      "heads": 2,
+      "ff": 64,
+      "stages": [
+        {
+          "name": "layernorm 1",
+          "span": 6831,
+          "preamble": 4978,
+          "launches": 1,
+          "warps": 8,
+          "maxLive": 8,
+          "valid": true
+        },
+        {
+          "name": "qkv proj (3 GEMMs)",
+          "span": 55068,
+          "preamble": 34320,
+          "launches": 3,
+          "warps": 32,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "qkv bias (3 x H)",
+          "span": 8792,
+          "preamble": 29836,
+          "launches": 6,
+          "warps": 8,
+          "maxLive": 8,
+          "valid": true
+        },
+        {
+          "name": "attention (2 GEMMs+mask+softmax)",
+          "span": 32832,
+          "preamble": 47138,
+          "launches": 4,
+          "warps": 96,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "out proj (H GEMMs)",
+          "span": 23214,
+          "preamble": 24382,
+          "launches": 2,
+          "warps": 32,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "bias",
+          "span": 1783,
+          "preamble": 4982,
+          "launches": 1,
+          "warps": 8,
+          "maxLive": 8,
+          "valid": true
+        },
+        {
+          "name": "residual (saxpy)",
+          "span": 3630,
+          "preamble": 11666,
+          "launches": 1,
+          "warps": 32,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "layernorm 2",
+          "span": 6712,
+          "preamble": 4990,
+          "launches": 1,
+          "warps": 8,
+          "maxLive": 8,
+          "valid": true
+        },
+        {
+          "name": "mlp GEMM 1 (D->F)",
+          "span": 75157,
+          "preamble": 12191,
+          "launches": 1,
+          "warps": 128,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "bias",
+          "span": 3429,
+          "preamble": 5186,
+          "launches": 1,
+          "warps": 8,
+          "maxLive": 8,
+          "valid": true
+        },
+        {
+          "name": "gelu",
+          "span": 20194,
+          "preamble": 5076,
+          "launches": 1,
+          "warps": 8,
+          "maxLive": 8,
+          "valid": true
+        },
+        {
+          "name": "mlp GEMM 2 (F->D)",
+          "span": 59826,
+          "preamble": 12191,
+          "launches": 1,
+          "warps": 32,
+          "maxLive": 16,
+          "valid": true
+        }
+      ]
+    },
+    {
+      "seq": 16,
+      "dim": 16,
+      "heads": 2,
+      "ff": 64,
+      "stages": [
+        {
+          "name": "layernorm 1",
+          "span": 11805,
+          "preamble": 11862,
+          "launches": 1,
+          "warps": 16,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "qkv proj (3 GEMMs)",
+          "span": 111784,
+          "preamble": 36573,
+          "launches": 3,
+          "warps": 64,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "qkv bias (3 x H)",
+          "span": 15006,
+          "preamble": 71820,
+          "launches": 6,
+          "warps": 16,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "attention (2 GEMMs+mask+softmax)",
+          "span": 108060,
+          "preamble": 46977,
+          "launches": 4,
+          "warps": 256,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "out proj (H GEMMs)",
+          "span": 47155,
+          "preamble": 24382,
+          "launches": 2,
+          "warps": 64,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "bias",
+          "span": 3123,
+          "preamble": 11970,
+          "launches": 1,
+          "warps": 16,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "residual (saxpy)",
+          "span": 7288,
+          "preamble": 11678,
+          "launches": 1,
+          "warps": 64,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "layernorm 2",
+          "span": 10961,
+          "preamble": 10691,
+          "launches": 1,
+          "warps": 16,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "mlp GEMM 1 (D->F)",
+          "span": 144810,
+          "preamble": 12191,
+          "launches": 1,
+          "warps": 256,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "bias",
+          "span": 6742,
+          "preamble": 11165,
+          "launches": 1,
+          "warps": 16,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "gelu",
+          "span": 39119,
+          "preamble": 11970,
+          "launches": 1,
+          "warps": 16,
+          "maxLive": 16,
+          "valid": true
+        },
+        {
+          "name": "mlp GEMM 2 (F->D)",
+          "span": 120201,
+          "preamble": 12191,
+          "launches": 1,
+          "warps": 64,
+          "maxLive": 16,
+          "valid": true
+        }
+      ]
+    }
   ]
 }

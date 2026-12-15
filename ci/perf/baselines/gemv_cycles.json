@@ -11,48 +11,48 @@
       "trans": "N",
       "m": 64,
       "n": 64,
-      "span": 11599,
-      "busy_median": 8849,
+      "span": 11597,
+      "busy_median": 6410,
       "warps": 16
     },
     {
       "trans": "N",
       "m": 256,
       "n": 16,
-      "span": 18113,
-      "busy_median": 2764,
+      "span": 17821,
+      "busy_median": 2285,
       "warps": 64
     },
     {
       "trans": "N",
       "m": 16,
       "n": 256,
-      "span": 19904,
-      "busy_median": 19899,
+      "span": 19407,
+      "busy_median": 19401,
       "warps": 4
     },
     {
       "trans": "T",
       "m": 64,
       "n": 64,
-      "span": 22809,
-      "busy_median": 3910,
+      "span": 22707,
+      "busy_median": 3172,
       "warps": 64
     },
     {
       "trans": "T",
       "m": 256,
       "n": 16,
-      "span": 15315,
-      "busy_median": 10950,
+      "span": 15859,
+      "busy_median": 8992,
       "warps": 16
     },
     {
       "trans": "T",
       "m": 16,
       "n": 256,
-      "span": 53505,
-      "busy_median": 2098,
+      "span": 54558,
+      "busy_median": 1816,
       "warps": 256
     }
   ]

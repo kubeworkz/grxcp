@@ -73,6 +73,7 @@ struct Context {
   grxFunction_t layernorm = nullptr;
   grxFunction_t causal_mask = nullptr;
   grxFunction_t add_bias    = nullptr;
+  grxFunction_t add_bias_batched = nullptr;
   grxFunction_t gelu        = nullptr;
   std::string   path;
   // Attention's two GEMMs are grxBLAS calls. The handle is created on first use
@@ -125,6 +126,9 @@ grxdnnStatus_t ensure_module_locked(Context& ctx) {
         ctx.causal_mask = nullptr;
       if (grxModuleGetFunction(&ctx.add_bias, mod, "dnn_add_bias") != grxSuccess)
         ctx.add_bias = nullptr;
+      if (grxModuleGetFunction(&ctx.add_bias_batched, mod,
+                               "dnn_add_bias_batched") != grxSuccess)
+        ctx.add_bias_batched = nullptr;
       if (grxModuleGetFunction(&ctx.gelu, mod, "dnn_gelu") != grxSuccess)
         ctx.gelu = nullptr;
       return GRXDNN_STATUS_SUCCESS;
@@ -145,7 +149,7 @@ grxdnnStatus_t ensure_module_locked(Context& ctx) {
 // but a grid far larger than the work is warp slots left idle at the tail, and
 // a grid far smaller serialises rows that could have run together. This asks
 // the device how wide it is and covers the rows once.
-struct Shape { unsigned grid, block; };
+struct Shape { unsigned grid, grid_y, block; };
 
 grxdnnStatus_t launch_shape(int rows, Shape* out) {
   int device = 0;
@@ -166,8 +170,18 @@ grxdnnStatus_t launch_shape(int rows, Shape* out) {
     warps_per_block /= 2u;
 
   out->block = warp * warps_per_block;
+  out->grid_y = 1u;
   const unsigned needed = ((unsigned)rows + warps_per_block - 1u) / warps_per_block;
   out->grid = needed ? needed : 1u;
+  return GRXDNN_STATUS_SUCCESS;
+}
+
+// The same shape with the batch in grid.y. The row grid is unchanged, so the
+// per-batch warp count is the one grxdnnCycleSlotsNeeded reports.
+grxdnnStatus_t launch_shape_batched(int rows, int batch, Shape* out) {
+  const grxdnnStatus_t st = launch_shape(rows, out);
+  if (st != GRXDNN_STATUS_SUCCESS) return st;
+  out->grid_y = (unsigned)batch;
   return GRXDNN_STATUS_SUCCESS;
 }
 
@@ -176,7 +190,9 @@ grxdnnStatus_t launch_shape(int rows, Shape* out) {
 // geometry have to agree exactly and two places computing the same thing from
 // memory is how they stop agreeing.
 unsigned warps_in(const Shape& shape, unsigned warp_size) {
-  return warp_size ? (shape.grid * (shape.block / warp_size)) : 0u;
+  return warp_size
+             ? (shape.grid * shape.grid_y * (shape.block / warp_size))
+             : 0u;
 }
 
 // Point a kernel's argument block at the probe, if one is attached, after
@@ -460,7 +476,55 @@ grxdnnStatus_t grxdnnAddBiasForward(grxdnnHandle_t handle,
   if (st != GRXDNN_STATUS_SUCCESS) return st;
 
   return map_launch(grxLaunchFunction(ctx->add_bias,
-                                      dim3_t{shape.grid, 1, 1},
+                                      dim3_t{shape.grid, shape.grid_y, 1},
+                                      dim3_t{shape.block, 1, 1},
+                                      &args, sizeof(args), 0, ctx->stream));
+}
+
+grxdnnStatus_t grxdnnAddBiasBatchedForward(
+    grxdnnHandle_t handle,
+    int batch, int rows, int cols,
+    const float* x, int ldx, long long batchStrideX,
+    const float* bias, long long batchStrideBias,
+    float* y, int ldy, long long batchStrideY) {
+  if (!handle || !x || !bias || !y) return GRXDNN_STATUS_INVALID_VALUE;
+  if (batch <= 0 || rows <= 0 || cols <= 0)
+    return GRXDNN_STATUS_INVALID_VALUE;
+  if (ldx < cols || ldy < cols) return GRXDNN_STATUS_INVALID_VALUE;
+  // The kernel adds a batch stride to a pointer, so a negative one would wrap
+  // to an address far above the allocation rather than read behind it.
+  if (batchStrideX < 0 || batchStrideBias < 0 || batchStrideY < 0)
+    return GRXDNN_STATUS_INVALID_VALUE;
+
+  Context* ctx = reinterpret_cast<Context*>(handle);
+  std::lock_guard<std::mutex> lock(ctx->mutex);
+  grxdnnStatus_t st = ensure_module_locked(*ctx);
+  if (st != GRXDNN_STATUS_SUCCESS) return st;
+  if (!ctx->add_bias_batched) return GRXDNN_STATUS_KERNEL_NOT_FOUND;
+
+  Shape shape{};
+  st = launch_shape_batched(rows, batch, &shape);
+  if (st != GRXDNN_STATUS_SUCCESS) return st;
+
+  grxdnn_bias_batched_args args{};
+  args.abi_version = GRXDNN_ABI_VERSION;
+  args.batch = (uint32_t)batch;
+  args.rows  = (uint32_t)rows;
+  args.cols  = (uint32_t)cols;
+  args.ldx   = ldx;
+  args.ldy   = ldy;
+  args.x     = (uint64_t)(uintptr_t)x;
+  args.bias  = (uint64_t)(uintptr_t)bias;
+  args.y     = (uint64_t)(uintptr_t)y;
+  args.batch_stride_x    = (int64_t)batchStrideX;
+  args.batch_stride_bias = (int64_t)batchStrideBias;
+  args.batch_stride_y    = (int64_t)batchStrideY;
+
+  st = attach_probe(*ctx, shape, &args.cycles, "add bias batched");
+  if (st != GRXDNN_STATUS_SUCCESS) return st;
+
+  return map_launch(grxLaunchFunction(ctx->add_bias_batched,
+                                      dim3_t{shape.grid, shape.grid_y, 1},
                                       dim3_t{shape.block, 1, 1},
                                       &args, sizeof(args), 0, ctx->stream));
 }

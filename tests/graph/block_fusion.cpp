@@ -11,8 +11,10 @@
 // Full-block correctness is checked both against the PyTorch reference in
 // block_ref.bin and bit for bit against the unfused block at every observable
 // stage, and launch count and per-launch MCYCLE spans are measured for both
-// graphs on simx. On rtlsim the gate runs a bounded fusion micrograph that
-// checks all three fused kernels bitwise against the unfused primitives and
+// graphs on simx. The batched QKV bias is grxDNN's shared-image
+// dnn_add_bias_batched; bias+GELU and causal mask+softmax remain prototype
+// kernels in slot 1. On rtlsim the gate runs a bounded fusion micrograph that
+// checks all three fused patterns bitwise against the unfused primitives and
 // measures their launch spans; a full 20-plus-launch block takes many minutes
 // per replay on RTL. As in block_cycles, the absolute launch preamble is
 // reported only when calibration shows MCYCLE restarts at each launch (simx);
@@ -514,7 +516,6 @@ void fuse_graph(Graph& g, FusionStats& stats) {
 
 struct ProtoModule {
   grxModule_t mod = nullptr;
-  grxFunction_t add_bias_batched = nullptr;
   grxFunction_t gelu_bias = nullptr;
   grxFunction_t causal_softmax = nullptr;
 };
@@ -563,7 +564,9 @@ int slots_needed(const Graph& g, grxblasHandle_t bh, grxdnnHandle_t dh,
         need = grxblasCycleSlotsNeeded(bh, n.n, 1);
         break;
       case OpKind::AddBiasBatched:
-        need = (int)row_shape(n.rows, n.batch, prop).warps;
+        // The shared kernel puts the batch in grid.y, so one batch member's
+        // slots are grxdnnCycleSlotsNeeded and the call uses batch of them.
+        need = grxdnnCycleSlotsNeeded(dh, n.rows) * n.batch;
         break;
       case OpKind::GeluBias:
       case OpKind::CausalSoftmax:
@@ -726,26 +729,13 @@ bool execute_node(const Node& n, const Buffers& b, ExecCtx& ctx) {
       break;
     }
     case OpKind::AddBiasBatched: {
-      const RowShape sh = row_shape(n.rows, n.batch, *ctx.prop);
-      fusion_bias_batched_args args{};
-      args.abi_version = BLOCK_FUSION_ABI_VERSION;
-      args.rows = (uint32_t)n.rows;
-      args.cols = (uint32_t)n.cols;
-      args.batch = (uint32_t)n.batch;
-      args.ldx = n.ldx;
-      args.ldy = n.ldy;
-      args.x = (uint64_t)(uintptr_t)cp_f(b, n.in, n.in_off);
-      args.bias = (uint64_t)(uintptr_t)cp_f(b, n.in2, n.in2_off);
-      args.y = (uint64_t)(uintptr_t)fp(b, n.out, n.out_off);
-      args.batch_stride_x = n.strideA;
-      args.batch_stride_bias = n.strideB;
-      args.batch_stride_y = n.strideC;
-      args.cycles = custom_cycles;
-      const grxError_t e = grxLaunchFunction(
-          ctx.proto->add_bias_batched, dim3_t{sh.gx, sh.gy, 1},
-          dim3_t{sh.block, 1, 1}, &args, sizeof(args), 0, nullptr);
-      if (e != grxSuccess) {
-        fail_node(ctx, "fusion_add_bias_batched", grxGetErrorString(e));
+      const grxdnnStatus_t st = grxdnnAddBiasBatchedForward(
+          ctx.dh, n.batch, n.rows, n.cols,
+          cp_f(b, n.in, n.in_off), n.ldx, n.strideA,
+          cp_f(b, n.in2, n.in2_off), n.strideB,
+          fp(b, n.out, n.out_off), n.ldy, n.strideC);
+      if (st != GRXDNN_STATUS_SUCCESS) {
+        fail_node(ctx, "add bias batched", grxdnnGetStatusString(st));
         return false;
       }
       break;
@@ -831,7 +821,8 @@ bool execute_graph(const Graph& g, const Buffers& b, ExecCtx& ctx) {
       r = ctx.next_region++;
       mark.region = r;
       if (n.kind == OpKind::LayerNorm || n.kind == OpKind::AddBias ||
-          n.kind == OpKind::Gelu || n.kind == OpKind::Attention) {
+          n.kind == OpKind::AddBiasBatched || n.kind == OpKind::Gelu ||
+          n.kind == OpKind::Attention) {
         const grxdnnStatus_t ps = grxdnnSetCycleProbe(
             ctx.dh, ctx.probe->region(r), ctx.probe->region_slots);
         if (ps != GRXDNN_STATUS_SUCCESS) {
@@ -1485,9 +1476,7 @@ int main(int argc, char** argv) {
     grxdnnDestroy(dh); grxblasDestroy(bh);
     return 1;
   }
-  if (grxModuleGetFunction(&proto.add_bias_batched, proto.mod,
-                           "fusion_add_bias_batched") != grxSuccess ||
-      grxModuleGetFunction(&proto.gelu_bias, proto.mod,
+  if (grxModuleGetFunction(&proto.gelu_bias, proto.mod,
                            "fusion_gelu_bias") != grxSuccess ||
       grxModuleGetFunction(&proto.causal_softmax, proto.mod,
                            "fusion_causal_softmax") != grxSuccess) {

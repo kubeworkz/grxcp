@@ -36,6 +36,13 @@
 // argument was being ignored. The last section checks the device produces
 // genuinely different answers for the two modes, which is what makes the other
 // two sections evidence.
+//
+// THE BATCHED BIAS IS CHECKED BITWISE against a CPU reference, not against
+// PyTorch. It is a single float add per element, so there is no accumulation
+// order to excuse a tolerance: the device and the host must produce the same
+// bits. The cases cover the QKV head layout, padded leading dimensions and
+// batch gaps, in-place output, a broadcast bias, and the probe capacity the
+// shared kernel's grid.y launch needs.
 
 #include <grx/grx.h>
 #include <grx/grxdnn.h>
@@ -46,6 +53,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 using grxtest::check;
@@ -102,6 +110,116 @@ double worst_abs(const std::vector<float>& got, const std::vector<float>& want,
     if (d > worst) { worst = d; *at = i; }
   }
   return worst;
+}
+
+bool same_bits(const std::vector<float>& a, const std::vector<float>& b) {
+  return a.size() == b.size() &&
+         (a.empty() || std::memcmp(a.data(), b.data(),
+                                   a.size() * sizeof(float)) == 0);
+}
+
+void fill_values(std::vector<float>* v, uint32_t seed) {
+  for (size_t i = 0; i < v->size(); ++i) {
+    seed = seed * 1664525u + 1013904223u;
+    const int k = (int)((seed >> 16) % 4001u) - 2000;
+    (*v)[i] = (float)k * 0.001f;
+  }
+}
+
+// The CPU reference for the batched broadcast. It starts from the caller's
+// output buffer so untouched padding and batch gaps are compared too.
+std::vector<float> cpu_bias_batched(
+    int batch, int rows, int cols, int ldx, int ldy,
+    long long stride_x, long long stride_bias, long long stride_y,
+    const std::vector<float>& x, const std::vector<float>& bias,
+    const std::vector<float>& y_init) {
+  std::vector<float> y = y_init;
+  for (int b = 0; b < batch; ++b) {
+    for (int r = 0; r < rows; ++r) {
+      for (int j = 0; j < cols; ++j) {
+        const size_t xi = (size_t)((long long)b * stride_x +
+                                   (long long)r * ldx + j);
+        const size_t bi = (size_t)((long long)b * stride_bias + j);
+        const size_t yi = (size_t)((long long)b * stride_y +
+                                   (long long)r * ldy + j);
+        y[yi] = x[xi] + bias[bi];
+      }
+    }
+  }
+  return y;
+}
+
+bool run_bias_batched_case(grxdnnHandle_t h, const char* what,
+                           int batch, int rows, int cols, int ldx, int ldy,
+                           long long stride_x, long long stride_bias,
+                           long long stride_y, bool in_place, uint32_t seed) {
+  const long long nx_ll = (long long)(batch - 1) * stride_x +
+                          (long long)(rows - 1) * ldx + cols;
+  const long long nb_ll = (long long)(batch - 1) * stride_bias + cols;
+  const long long ny_ll = (long long)(batch - 1) * stride_y +
+                          (long long)(rows - 1) * ldy + cols;
+  if (nx_ll <= 0 || nb_ll <= 0 || ny_ll <= 0) return false;
+  const size_t nx = (size_t)nx_ll, nb = (size_t)nb_ll, ny = (size_t)ny_ll;
+
+  std::vector<float> hx(nx), hb(nb), hy(ny, 4242.5f);
+  fill_values(&hx, seed);
+  fill_values(&hb, seed ^ 0x9e3779b9u);
+  if (in_place) {
+    if (nx != ny) {
+      std::printf("  FAIL  %s: in-place case has different input and output sizes\n",
+                  what);
+      return false;
+    }
+    hy = hx;
+  }
+
+  Buf dx(nx * sizeof(float)), db(nb * sizeof(float)),
+      dy(in_place ? 0 : ny * sizeof(float));
+  if (!dx.p || !db.p || (!in_place && !dy.p)) {
+    std::printf("  FAIL  %s: allocation failed\n", what);
+    return false;
+  }
+  grxMemcpy(dx.p, hx.data(), nx * sizeof(float), grxMemcpyDefault);
+  grxMemcpy(db.p, hb.data(), nb * sizeof(float), grxMemcpyDefault);
+  float* out = in_place ? (float*)dx.p : (float*)dy.p;
+  if (!in_place) grxMemcpy(dy.p, hy.data(), ny * sizeof(float), grxMemcpyDefault);
+
+  const grxdnnStatus_t st = grxdnnAddBiasBatchedForward(
+      h, batch, rows, cols, (const float*)dx.p, ldx, stride_x,
+      (const float*)db.p, stride_bias, out, ldy, stride_y);
+  if (st != GRXDNN_STATUS_SUCCESS) {
+    std::printf("  FAIL  %s: %s\n", what, grxdnnGetStatusString(st));
+    return false;
+  }
+  if (grxDeviceSynchronize() != grxSuccess) {
+    std::printf("  FAIL  %s: device synchronisation failed\n", what);
+    return false;
+  }
+
+  std::vector<float> got(ny);
+  grxMemcpy(got.data(), out, ny * sizeof(float), grxMemcpyDefault);
+  const std::vector<float> want = cpu_bias_batched(
+      batch, rows, cols, ldx, ldy, stride_x, stride_bias, stride_y,
+      hx, hb, hy);
+  if (!same_bits(got, want)) {
+    size_t at = 0;
+    while (at < got.size()) {
+      uint32_t a = 0, b = 0;
+      std::memcpy(&a, &got[at], sizeof(a));
+      std::memcpy(&b, &want[at], sizeof(b));
+      if (a != b) break;
+      ++at;
+    }
+    uint32_t gb = 0, wb = 0;
+    if (at < got.size()) {
+      std::memcpy(&gb, &got[at], sizeof(gb));
+      std::memcpy(&wb, &want[at], sizeof(wb));
+    }
+    std::printf("  FAIL  %s: first difference at [%zu], bits %08x vs %08x\n",
+                what, at, gb, wb);
+    return false;
+  }
+  return true;
 }
 
 }  // namespace
@@ -230,16 +348,85 @@ int main(int argc, char** argv) {
     check(same, "the same bias vector reached the first and last rows");
   }
 
+  section("batched bias against a CPU reference, bitwise");
+  {
+    // QKV head layout: three heads, each a contiguous S x Dh slice, with the
+    // bias advancing by one head slice per batch member.
+    check(run_bias_batched_case(h, "QKV heads 3x4x5", 3, 4, 5, 5, 5,
+                                20, 5, 20, false, 0x51u),
+          "batched bias matches the CPU reference bitwise (QKV layout)");
+    // Padded leading dimensions, gaps between batch members, and a row longer
+    // than a warp: every stride in the argument block is exercised.
+    check(run_bias_batched_case(h, "padded 2x3x17", 2, 3, 17, 21, 20,
+                                67, 20, 65, false, 0x52u),
+          "batched bias matches the CPU reference bitwise (padded strides)");
+    // In place, with the same batch stride on input and output.
+    check(run_bias_batched_case(h, "in place 3x2x9", 3, 2, 9, 12, 12,
+                                24, 9, 24, true, 0x53u),
+          "batched bias matches the CPU reference bitwise (in place)");
+    // A zero bias stride broadcasts one vector to every batch member.
+    check(run_bias_batched_case(h, "broadcast bias 2x3x8", 2, 3, 8, 8, 8,
+                                24, 0, 24, false, 0x54u),
+          "batched bias matches the CPU reference bitwise (broadcast bias)");
+  }
+
+  section("batched bias probe capacity");
+  {
+    const int batch = 3, brows = 4, bcols = 5;
+    const int per_batch = grxdnnCycleSlotsNeeded(h, brows);
+    const int slots = per_batch * batch;
+    check(per_batch > 0 && slots > 0,
+          "the batched call reports a positive slot count");
+
+    grxCycleSlot* dslots = nullptr;
+    if (grxMalloc((void**)&dslots, (size_t)slots * sizeof(grxCycleSlot)) !=
+        grxSuccess) {
+      check(false, "could not allocate the batched probe slots");
+    } else {
+      grxMemset(dslots, 0, (size_t)slots * sizeof(grxCycleSlot));
+      const float* bx = (const float*)dx.p;
+      const float* bb = (const float*)db.p;
+      float* by = (float*)dy.p;
+      const long long bstride = (long long)brows * bcols;
+
+      check(grxdnnSetCycleProbe(h, dslots, slots - 1) ==
+                    GRXDNN_STATUS_SUCCESS &&
+                grxdnnAddBiasBatchedForward(h, batch, brows, bcols, bx, bcols,
+                                            bstride, bb, bcols, by, bcols,
+                                            bstride) ==
+                    GRXDNN_STATUS_INVALID_VALUE,
+            "a probe one slot short is refused");
+      check(grxdnnSetCycleProbe(h, dslots, slots) == GRXDNN_STATUS_SUCCESS &&
+                grxdnnAddBiasBatchedForward(h, batch, brows, bcols, bx, bcols,
+                                            bstride, bb, bcols, by, bcols,
+                                            bstride) ==
+                    GRXDNN_STATUS_SUCCESS,
+            "a probe sized batch * per-launch slots runs");
+      grxDeviceSynchronize();
+
+      std::vector<grxCycleSlot> hs((size_t)slots);
+      grxMemcpy(hs.data(), dslots, (size_t)slots * sizeof(grxCycleSlot),
+                grxMemcpyDefault);
+      grxCycleSummary s{};
+      grxCycleSummarize(hs.data(), slots, &s);
+      check(s.warps == slots, "every warp in the batched launch wrote a slot");
+
+      grxdnnSetCycleProbe(h, nullptr, 0);
+      grxFree(dslots);
+    }
+  }
+
   section("what it refuses");
   {
     float* f = (float*)dx.p;
+    const float* fb = (const float*)db.p;
     check(grxdnnGeluForward(h, rows, cols, f, cols, (grxdnnGeluMode_t)7,
                             (float*)dy.p, cols) == GRXDNN_STATUS_INVALID_VALUE,
           "an unknown GELU mode is refused rather than defaulted");
     check(grxdnnGeluForward(h, 0, cols, f, cols, GRXDNN_GELU_EXACT,
                             (float*)dy.p, cols) == GRXDNN_STATUS_INVALID_VALUE,
           "zero rows are refused");
-    check(grxdnnAddBiasForward(h, rows, cols, f, cols - 1, (const float*)db.p,
+    check(grxdnnAddBiasForward(h, rows, cols, f, cols - 1, fb,
                                (float*)dy.p, cols) ==
               GRXDNN_STATUS_INVALID_VALUE,
           "a leading dimension smaller than the row is refused");
@@ -247,6 +434,30 @@ int main(int argc, char** argv) {
                                (float*)dy.p, cols) ==
               GRXDNN_STATUS_INVALID_VALUE,
           "a null bias is refused");
+    check(grxdnnAddBiasBatchedForward(h, 0, 2, 4, f, 4, 8, fb, 4,
+                                      (float*)dy.p, 4, 8) ==
+              GRXDNN_STATUS_INVALID_VALUE,
+          "zero batch is refused");
+    check(grxdnnAddBiasBatchedForward(h, 2, 2, 4, f, 4, -1, fb, 4,
+                                      (float*)dy.p, 4, 8) ==
+              GRXDNN_STATUS_INVALID_VALUE,
+          "a negative input batch stride is refused");
+    check(grxdnnAddBiasBatchedForward(h, 2, 2, 4, f, 4, 8, fb, -1,
+                                      (float*)dy.p, 4, 8) ==
+              GRXDNN_STATUS_INVALID_VALUE,
+          "a negative bias batch stride is refused");
+    check(grxdnnAddBiasBatchedForward(h, 2, 2, 4, f, 4, 8, fb, 4,
+                                      (float*)dy.p, 4, -1) ==
+              GRXDNN_STATUS_INVALID_VALUE,
+          "a negative output batch stride is refused");
+    check(grxdnnAddBiasBatchedForward(h, 2, 2, 4, f, 3, 8, fb, 4,
+                                      (float*)dy.p, 4, 8) ==
+              GRXDNN_STATUS_INVALID_VALUE,
+          "a batched leading dimension smaller than the row is refused");
+    check(grxdnnAddBiasBatchedForward(h, 2, 2, 4, f, 4, 8, nullptr, 4,
+                                      (float*)dy.p, 4, 8) ==
+              GRXDNN_STATUS_INVALID_VALUE,
+          "a null batched bias is refused");
   }
 
   grxdnnDestroy(h);

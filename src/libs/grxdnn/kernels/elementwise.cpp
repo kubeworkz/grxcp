@@ -1,5 +1,5 @@
-// GELU and the bias broadcast: the two ops a transformer's MLP needs that are
-// neither a GEMM nor a reduction.
+// GELU and the bias broadcasts: the ops a transformer's MLP and QKV projections
+// need that are neither a GEMM nor a reduction.
 //
 // Both are elementwise and both are memory bound. One warp per row, matching
 // the norms, so every grxDNN kernel agrees about which lane touches which
@@ -146,6 +146,34 @@ __global__ void dnn_add_bias(grxdnn_bias_args* __UNIFORM__ arg) {
     // again, which is why this is not worth a shared-memory stage.
     for (uint32_t j = m.lane; j < cols; j += m.width)
       yr[j] = xr[j] + b[j];
+  }
+}
+
+// The same broadcast over a strided batch, one launch for every head. The
+// batch is grid.y and each member's slice starts at its own batch stride, so
+// the arithmetic is identical to dnn_add_bias and the fused result stays
+// bitwise equal to the per-head calls it replaces.
+__global__ void dnn_add_bias_batched(grxdnn_bias_batched_args* __UNIFORM__ arg) {
+  if (arg->abi_version != GRXDNN_ABI_VERSION) return;
+  grx::cycle_probe probe(reinterpret_cast<grxCycleSlot*>(arg->cycles));
+
+  const uint32_t b = blockIdx.y;
+  const float* x = reinterpret_cast<const float*>(arg->x) +
+                   (size_t)b * (size_t)arg->batch_stride_x;
+  const float* bias = reinterpret_cast<const float*>(arg->bias) +
+                      (size_t)b * (size_t)arg->batch_stride_bias;
+  float* y = reinterpret_cast<float*>(arg->y) +
+             (size_t)b * (size_t)arg->batch_stride_y;
+
+  const uint32_t rows = arg->rows, cols = arg->cols;
+  const int32_t  ldx = arg->ldx, ldy = arg->ldy;
+
+  const RowMap m = row_map();
+  for (uint32_t r = m.row; r < rows; r += m.stride) {
+    const float* xr = x + (size_t)r * (size_t)ldx;
+    float*       yr = y + (size_t)r * (size_t)ldy;
+    for (uint32_t j = m.lane; j < cols; j += m.width)
+      yr[j] = xr[j] + bias[j];
   }
 }
 

@@ -533,18 +533,20 @@ it skips that path.
 the transformer block. It builds a small tensor graph for the block, runs it
 through existing grxBLAS and grxDNN primitives, and fuses three patterns:
 per-head QKV bias adds become one batched launch, MLP bias plus GELU becomes
-one launch, and causal mask plus softmax becomes one launch. The prototype
-kernels live in `tests/graph/block_fusion_kernels.cpp` with their shared ABI in
-`tests/graph/block_fusion_abi.h`; they are built in slot 1 beside the shared
-library image in slot 0. The fused graph is checked against the unfused block
-bit for bit at every observable stage and against the PyTorch reference in
+one launch, and causal mask plus softmax becomes one launch. The batched QKV
+bias is grxDNN's shared-image `dnn_add_bias_batched`, called through
+`grxdnnAddBiasBatchedForward`; the other two prototype kernels live in
+`tests/graph/block_fusion_kernels.cpp` with their shared ABI in
+`tests/graph/block_fusion_abi.h`, built in slot 1 beside the shared library
+image in slot 0. The fused graph is checked against the unfused block bit for
+bit at every observable stage and against the PyTorch reference in
 `tests/libs/block_ref.bin` within the same tolerance as the phase 6 gate. Each
 launch is probed with `grxCycleSlot` regions, and the gate reports launch
 count, summed launch spans, and (when MCYCLE restarts per launch) launch
 preamble for both graphs. The full three-case sweep and full-block cycle
 measurement run on simx. On rtlsim the gate runs a bounded fusion micrograph
 (one QKV-bias group, one bias+GELU pair, and one causal attention block) that
-checks all three fused kernels bitwise against the unfused primitives and
+checks all three fused patterns bitwise against the unfused primitives and
 measures their launch spans. A full 20-plus-launch block takes many minutes per
 replay on RTL, so repeating the block twice sits outside the tier-2 budget.
 MCYCLE is calibrated with four identical launches; the launch preamble is
@@ -648,6 +650,14 @@ swapping the two GELU modes (both form checks fail by exactly 4.73e-04). The
 second leaves "the two forms differ" passing, which is correct — that check
 catches a mode being *ignored*, not one being *inverted*, and neither check
 covers the other.
+
+The same gate checks the **batched bias** against a CPU reference and requires
+every output bit to match. It is one float add per element, so there is no
+accumulation order to excuse a tolerance. The cases cover the QKV head layout,
+padded leading dimensions and batch gaps, in-place output, a broadcast bias,
+and the probe capacity that the shared kernel's `grid.y` launch needs. The
+batched kernel is in the shared image, so this is also the gate that proves the
+prototype's batched QKV bias did not change when it moved there.
 
 The **PHASE 6 EXIT GATE** (`tests/libs/test_grxdnn_block.cpp`) is the phase the
 whole library was building toward: a complete pre-norm transformer block —
@@ -881,6 +891,10 @@ exact integers against `ci/perf/baselines/kernel_loops.json` — no tolerance, f
 the same reason the cycle baselines have none: the disassembly of a
 deterministic build is deterministic, and a moved number means the compiler
 produced different code, which is worth a human look whichever way it went.
+
+The stored census is the **rv64** image. The rv32 image is a different binary
+and does not match it — see the width note under the SGEMM CROSSOVER GATE — so
+regenerate this baseline only on an rv64 sysroot. The gate stays red on rv32.
 
 What it **reports and does not gate** is which kernels still spill or diverge in
 that loop. As of this writing that is one `vx_split` in each of the two tensor

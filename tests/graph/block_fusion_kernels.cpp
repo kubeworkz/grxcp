@@ -1,10 +1,11 @@
 // Device kernels for the transformer-block fusion prototype.
 //
-// These are prototype kernels, not part of grxDNN's shipping image. They reuse
-// grxDNN's device arithmetic helpers so the fused results match the unfused
-// block bit for bit: the GELU helpers and softmax exponential below are the
-// same operations in the same order as kernels/elementwise.cpp and
-// kernels/norm.cpp.
+// These two are prototype kernels, not part of grxDNN's shipping image. The
+// batched QKV bias is no longer one of them: it lives in the shared grxDNN
+// image as dnn_add_bias_batched. These reuse grxDNN's device arithmetic helpers
+// so the fused results match the unfused block bit for bit: the GELU helpers
+// and softmax exponential below are the same operations in the same order as
+// kernels/elementwise.cpp and kernels/norm.cpp.
 //
 // Built with ci/build_kernel.sh --slot 1 so the module sits beside the shared
 // grxBLAS/grxDNN image at slot 0.
@@ -66,31 +67,6 @@ __forceinline__ float dev_gelu_tanh(float x) {
 }
 
 }  // namespace
-
-__global__ void fusion_add_bias_batched(
-    fusion_bias_batched_args* __UNIFORM__ arg) {
-  if (arg->abi_version != BLOCK_FUSION_ABI_VERSION) return;
-  grx::cycle_probe probe(reinterpret_cast<grxCycleSlot*>(arg->cycles));
-
-  const uint32_t b = blockIdx.y;
-  const float* x = reinterpret_cast<const float*>(arg->x) +
-                   (size_t)b * (size_t)arg->batch_stride_x;
-  const float* bias = reinterpret_cast<const float*>(arg->bias) +
-                      (size_t)b * (size_t)arg->batch_stride_bias;
-  float* y = reinterpret_cast<float*>(arg->y) +
-             (size_t)b * (size_t)arg->batch_stride_y;
-
-  const uint32_t rows = arg->rows, cols = arg->cols;
-  const int32_t ldx = arg->ldx, ldy = arg->ldy;
-
-  const RowMap m = row_map();
-  for (uint32_t r = m.row; r < rows; r += m.stride) {
-    const float* xr = x + (size_t)r * (size_t)ldx;
-    float* yr = y + (size_t)r * (size_t)ldy;
-    for (uint32_t j = m.lane; j < cols; j += m.width)
-      yr[j] = xr[j] + bias[j];
-  }
-}
 
 __global__ void fusion_gelu_bias(fusion_gelu_bias_args* __UNIFORM__ arg) {
   if (arg->abi_version != BLOCK_FUSION_ABI_VERSION) return;

@@ -621,7 +621,10 @@ itself across shapes.
     launches become three. Worth **~2.5%**, self-contained, no GEMM change.
 
 The first is worth roughly twice the second and carries the risk of touching the
-hottest kernel family in the image. Neither is done.
+hottest kernel family in the image. **The batched add-bias is now done:**
+`grxdnnAddBiasBatchedForward` and `dnn_add_bias_batched` are in grxDNN's public
+API and shared kernel image, and the graph-fusion prototype calls them. The
+GEMM-epilogue route is still not done.
 
 **The block profiler was throwing away six launches, and they were the largest
 fusion target in the block.** `tests/bench/block_cycles.cpp` ran the qkv

@@ -66,7 +66,7 @@ GATE_TITLES=(
   "SGEMM_RB GATE: the register-blocked kernel against the reference one"
   "grxDNN GATE: softmax and layer norm vs a CPU reference"
   "ISING GATE: SIMT and tensor paths, bitwise against the CPU"
-  "GELU GATE: two forms against PyTorch, and the device's own erf and tanh"
+  "GELU GATE: two forms vs PyTorch, batched bias bitwise vs the CPU"
   "ATTENTION GATE: grxdnnAttentionForward against PyTorch"
   "PHASE 6 EXIT GATE: a transformer block, end to end, against PyTorch"
   "GRAPH FUSION: batched QKV bias, bias+GELU, mask+softmax, and launch cycles"
@@ -814,13 +814,19 @@ fi
 
 if gate_wanted gelu; then
 echo
-echo "==> GELU GATE: two forms against PyTorch, and the device's own erf and tanh"
+echo "==> GELU GATE: two forms vs PyTorch, batched bias bitwise vs the CPU"
 # The device build is -nostdlib, so grxDNN carries its own exp and builds erf
 # and tanh on it. GELU is the only op that uses them, which makes this the only
 # place their error is visible -- so the gate PRINTS what it measures and the
 # figures in kernels/elementwise.cpp are a record of that rather than a
 # quotation from a table. This library has been wrong about exactly that before
 # (dev_rsqrt, "about 2e-6" for something that is 1.7e-3).
+#
+# The batched bias is checked here too, against a CPU reference and BITWISE.
+# It is one float add per element, so there is no accumulation order to excuse
+# a tolerance. The cases cover the QKV head layout, padded leading dimensions,
+# batch gaps, in-place output, a broadcast bias, and the probe capacity that
+# the shared kernel's grid.y launch needs.
 #
 # The two GELU forms are different functions, 4.73e-04 apart, and a model
 # expects the one it was trained with. The gate checks both AND checks that the
@@ -902,6 +908,10 @@ echo "==> GRAPH FUSION PROTOTYPE: batched QKV bias, bias+GELU, mask+softmax"
 # block_ref.bin shapes check the fused path bit for bit against the unfused
 # block and against PyTorch, and probe each launch to measure the launch count,
 # span sum and (where MCYCLE restarts per launch) the launch preamble.
+#
+# The batched QKV bias is grxDNN's shared-image dnn_add_bias_batched, called
+# through grxdnnAddBiasBatchedForward. Only bias+GELU and causal mask+softmax
+# remain prototype kernels in the slot-1 module.
 if [[ -n "$GRXGPU" && -d "$TOOLDIR/llvm-vortex" ]]; then
   "$ROOT/ci/build_kernel.sh" --grxgpu "$GRXGPU" --tooldir "$TOOLDIR" --slot 1 \
     "$ROOT/tests/graph/block_fusion_kernels.cpp" \

@@ -207,6 +207,32 @@ grxdnnStatus_t grxdnnAddBiasForward(grxdnnHandle_t handle,
                                     float* y, int ldy);
 
 // ---------------------------------------------------------------------------
+// Strided-batched bias broadcast
+// ---------------------------------------------------------------------------
+//
+//   for b in [0, batch):
+//     y[b][i][j] = x[b][i][j] + bias[b][j]
+//
+// Batch member b starts at x + b * batchStrideX, bias + b * batchStrideBias,
+// and y + b * batchStrideY. Each member is `rows` rows of `cols` columns with
+// row strides ldx and ldy, so one call covers the per-head QKV biases that
+// would otherwise be one launch per head.
+//
+// The strides are in FLOATS and must not be negative. A zero bias stride
+// broadcasts one bias vector to every batch member. In-place is allowed when
+// y may equal x and the batch strides match.
+//
+// ONE LAUNCH, with the batch in grid.y. The probe therefore needs
+// `batch * grxdnnCycleSlotsNeeded(handle, rows)` slots, and the whole call is
+// one region in grxdnnGetCycleRegions.
+grxdnnStatus_t grxdnnAddBiasBatchedForward(
+    grxdnnHandle_t handle,
+    int batch, int rows, int cols,
+    const float* x, int ldx, long long batchStrideX,
+    const float* bias, long long batchStrideBias,
+    float* y, int ldy, long long batchStrideY);
+
+// ---------------------------------------------------------------------------
 // GELU
 // ---------------------------------------------------------------------------
 //

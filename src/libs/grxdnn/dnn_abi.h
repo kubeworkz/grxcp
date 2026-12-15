@@ -9,7 +9,7 @@
 
 // Bumped whenever any struct here changes; every kernel checks it and refuses
 // to run on a mismatch rather than reading a field that moved.
-#define GRXDNN_ABI_VERSION 1u
+#define GRXDNN_ABI_VERSION 2u
 
 // Leading dimensions are ROW strides in elements, because grxDNN is row-major
 // (grxdnn.h says so in capitals). Signed, so a caller cannot pass a negative
@@ -55,6 +55,26 @@ struct grxdnn_bias_args {
   uint64_t x;
   uint64_t bias;
   uint64_t y;
+  uint64_t cycles;
+};
+
+// Strided-batched bias. Member b reads rows from x + b * batch_stride_x with
+// row stride ldx, adds bias + b * batch_stride_bias, and writes rows to
+// y + b * batch_stride_y with row stride ldy. The launch puts the batch in
+// grid.y, so one call covers every head of a QKV projection.
+struct grxdnn_bias_batched_args {
+  uint32_t abi_version;
+  uint32_t batch;
+  uint32_t rows;
+  uint32_t cols;
+  int32_t  ldx;
+  int32_t  ldy;
+  uint64_t x;
+  uint64_t bias;
+  uint64_t y;
+  int64_t  batch_stride_x;
+  int64_t  batch_stride_bias;
+  int64_t  batch_stride_y;
   uint64_t cycles;
 };
 
