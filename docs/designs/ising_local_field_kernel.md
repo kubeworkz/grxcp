@@ -1,8 +1,8 @@
 # Batched Ising local-field kernel
 
 **Status: a co-design proposal. The SIMT and tensor paths, the CPU reference,
-and the bitwise gate are built and pass on `simx` and `rtlsim`. The hardware
-requests are not built.** This note holds the GRXCP software plan. The hardware
+the refusal and quantized-input tests, and the bitwise gate are built and pass
+on `simx` and `rtlsim`. The hardware requests are not built.** This note holds the GRXCP software plan. The hardware
 requests are in the grxgpu proposal
 `grxgpu/docs/proposals/ising_local_field_hardware.md`.
 
@@ -47,10 +47,12 @@ J_int8 = round(J_float / s_J)
 h_int8 = round(h_float / s_h)
 ```
 
-Each element has error at most half a quantized step. Results are reported in
-quantized units, or converted with the scales on the host. The kernel has no
-FP32 rounding: its integer result is exact for the quantized inputs. QAOA
-angle updates and annealing acceptance probabilities stay outside this kernel.
+An element inside the range has error at most half a quantized step. The host
+packer clamps the rounded code to the range -127 to 127, so the load-time guard
+still holds. Results are reported in quantized units, or converted with the
+scales on the host. The kernel has no FP32 rounding: its integer result is
+exact for the quantized inputs. QAOA angle updates and annealing acceptance
+probabilities stay outside this kernel.
 
 ## 2. Data flow and GRXCP API map
 
@@ -122,7 +124,8 @@ between the two paths.
    the missing-INT8 refusal, and the analog-flag refusal. Run on `simx` and
    `rtlsim` and require parity. Report timing with the backend and timing
    flag; make no wall-clock claim without silicon data. The SIMT and tensor
-   paths are in `tests/kernels/ising/` and pass on both backends.
+   paths, the refusal tests, and the half-step quantization bound are in
+   `tests/kernels/ising/` and pass on both backends.
 4. **Boundary.** GRXCP does not patch grxgpu source. The sysroot, TCU/DXA
    validation, and concurrency requests go through the grxgpu proposal.
 

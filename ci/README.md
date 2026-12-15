@@ -521,8 +521,11 @@ candidate to compute `F = J * S` and reduce the doubled energy with native
 shuffles. The tensor path calls `grxblasGemmEx` with int8 inputs and int32
 output for `F`, then a second kernel reduces `E2` with the same shuffle. Both
 paths check every int32 field and int64 energy bit for bit against one exact
-integer CPU reference. The module links in slot 1 so it can sit beside the
-grxBLAS image in slot 0. The gate runs on `simx` and `rtlsim`; the tensor path
+integer CPU reference. The gate also checks the field guard, the tensor
+capability refusals, and the half-step quantization bound, and it runs
+host-quantized inputs through both paths. The module links in slot 1 so it can
+sit beside the grxBLAS image in slot 0. The gate runs on `simx` and `rtlsim`;
+the tensor path
 needs a sysroot built with `VX_CFG_TCU_INT8_ENABLE`, and the gate says so when
 it skips that path.
 

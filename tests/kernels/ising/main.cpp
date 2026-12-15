@@ -8,6 +8,7 @@
 #include <grx/grx.h>
 #include <grx/grxblas.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -112,6 +113,107 @@ Inputs make_inputs(int n, int b, unsigned seed) {
   return in;
 }
 
+int8_t quantize_i8(float value, float scale) {
+  const long code = std::lround((double)value / (double)scale);
+  // The field guard assumes codes stay within [-127, 127].
+  if (code > 127) return 127;
+  if (code < -127) return -127;
+  return (int8_t)code;
+}
+
+bool within_half_step(int8_t code, float value, float scale) {
+  const double error =
+      std::fabs((double)code * (double)scale - (double)value);
+  return error <= 0.5 * (double)scale;
+}
+
+bool check_quantization_bound(float scale) {
+  for (int k = -127; k <= 127; ++k) {
+    const float value = (float)k * scale;
+    const int8_t code = quantize_i8(value, scale);
+    if (code != k || !within_half_step(code, value, scale)) return false;
+  }
+
+  unsigned state = 0x5eed1234u;
+  auto next = [&]() {
+    state = state * 1664525u + 1013904223u;
+    return state;
+  };
+  for (int i = 0; i < 4096; ++i) {
+    const float steps = ((int)(next() % 25501u) - 12750) / 100.0f;
+    const float value = steps * scale;
+    const int8_t code = quantize_i8(value, scale);
+    if (!within_half_step(code, value, scale)) return false;
+  }
+  return true;
+}
+
+struct FloatInputs {
+  std::vector<float> J, h;
+  std::vector<int8_t> S;
+};
+
+FloatInputs make_quantized_float_inputs(int n, int b, unsigned seed,
+                                        float s_J, float s_h) {
+  FloatInputs in;
+  in.J.assign((size_t)n * n, 0.0f);
+  in.h.assign((size_t)n, 0.0f);
+  in.S.assign((size_t)n * b, 0);
+
+  unsigned state = seed;
+  auto next = [&]() {
+    state = state * 1664525u + 1013904223u;
+    return state;
+  };
+
+  for (int i = 0; i < n; ++i) {
+    for (int j = i + 1; j < n; ++j) {
+      const float steps = ((int)(next() % 25501u) - 12750) / 100.0f;
+      const float value = steps * s_J;
+      in.J[(size_t)i + (size_t)j * n] = value;
+      in.J[(size_t)j + (size_t)i * n] = value;
+    }
+  }
+  for (int i = 0; i < n; ++i) {
+    const float steps = ((int)(next() % 25501u) - 12750) / 100.0f;
+    in.h[i] = steps * s_h;
+  }
+  for (size_t i = 0; i < in.S.size(); ++i)
+    in.S[i] = (int8_t)((next() & 1u) ? 1 : -1);
+
+  if (n > 1) {
+    in.J[(size_t)0 + (size_t)1 * n] = 127.4f * s_J;
+    in.J[(size_t)1 + (size_t)0 * n] = 127.4f * s_J;
+  }
+  in.h[0] = -127.4f * s_h;
+  return in;
+}
+
+bool pack_quantized(int n, int b, const FloatInputs& in, float s_J, float s_h,
+                    Inputs& out, bool* half_step_ok) {
+  if (n <= 0 || b <= 0 || !(s_J > 0.0f) || !(s_h > 0.0f) ||
+      !field_guard(n))
+    return false;
+  if (in.J.size() != (size_t)n * n || in.h.size() != (size_t)n ||
+      in.S.size() != (size_t)n * b)
+    return false;
+
+  out.J.resize(in.J.size());
+  out.h.resize(in.h.size());
+  out.S = in.S;
+  bool bound = true;
+  for (size_t i = 0; i < in.J.size(); ++i) {
+    out.J[i] = quantize_i8(in.J[i], s_J);
+    bound = bound && within_half_step(out.J[i], in.J[i], s_J);
+  }
+  for (size_t i = 0; i < in.h.size(); ++i) {
+    out.h[i] = quantize_i8(in.h[i], s_h);
+    bound = bound && within_half_step(out.h[i], in.h[i], s_h);
+  }
+  if (half_step_ok) *half_step_ok = bound;
+  return true;
+}
+
 struct DeviceBuffer {
   void* ptr = nullptr;
   ~DeviceBuffer() { if (ptr) grxFree(ptr); }
@@ -176,9 +278,8 @@ bool compare_results(const char* label, const char* path, int n, int b,
   return true;
 }
 
-bool run_simt_case(grxFunction_t fn, const grxDeviceProp_t& prop, int n, int b,
-                   unsigned seed, const char* label) {
-  const Inputs in = make_inputs(n, b, seed);
+bool run_simt_inputs(grxFunction_t fn, const grxDeviceProp_t& prop,
+                     const Inputs& in, int n, int b, const char* label) {
   std::vector<int32_t> want_F;
   std::vector<int64_t> want_E2;
   reference(n, b, in.J, in.h, in.S, want_F, want_E2);
@@ -230,6 +331,11 @@ bool run_simt_case(grxFunction_t fn, const grxDeviceProp_t& prop, int n, int b,
                          got_F, got_E2, 0.0f, false);
 }
 
+bool run_simt_case(grxFunction_t fn, const grxDeviceProp_t& prop, int n, int b,
+                   unsigned seed, const char* label) {
+  return run_simt_inputs(fn, prop, make_inputs(n, b, seed), n, b, label);
+}
+
 enum class TensorRefusal {
   kNone,
   kNoKernelLaunch,
@@ -272,11 +378,10 @@ const char* backend_name(grxBackend_t backend) {
   return "GRX_BACKEND_UNKNOWN";
 }
 
-bool run_tensor_case(grxFunction_t energy_fn, grxblasHandle_t blas,
-                     grxStream_t stream, grxEvent_t start, grxEvent_t stop,
-                     const grxDeviceProp_t& prop, int n, int b, unsigned seed,
-                     const char* label) {
-  const Inputs in = make_inputs(n, b, seed);
+bool run_tensor_inputs(grxFunction_t energy_fn, grxblasHandle_t blas,
+                       grxStream_t stream, grxEvent_t start, grxEvent_t stop,
+                       const grxDeviceProp_t& prop, const Inputs& in, int n,
+                       int b, const char* label) {
   std::vector<int32_t> want_F;
   std::vector<int64_t> want_E2;
   reference(n, b, in.J, in.h, in.S, want_F, want_E2);
@@ -354,8 +459,17 @@ bool run_tensor_case(grxFunction_t energy_fn, grxblasHandle_t blas,
                          got_F, got_E2, ms, true);
 }
 
+bool run_tensor_case(grxFunction_t energy_fn, grxblasHandle_t blas,
+                     grxStream_t stream, grxEvent_t start, grxEvent_t stop,
+                     const grxDeviceProp_t& prop, int n, int b, unsigned seed,
+                     const char* label) {
+  return run_tensor_inputs(energy_fn, blas, stream, start, stop, prop,
+                           make_inputs(n, b, seed), n, b, label);
+}
+
 bool run_tensor_path(grxFunction_t energy_fn, grxblasHandle_t blas,
-                     const grxDeviceProp_t& prop) {
+                     const grxDeviceProp_t& prop, const Inputs& quantized,
+                     int quantized_n, int quantized_b, bool quantized_ok) {
   grxStream_t stream = nullptr;
   grxEvent_t start = nullptr, stop = nullptr;
   auto release = [&]() {
@@ -414,6 +528,10 @@ bool run_tensor_path(grxFunction_t energy_fn, grxblasHandle_t blas,
                          4u, "N past one warp, two candidates");
   all &= run_tensor_case(energy_fn, blas, stream, start, stop, prop, 64, 4,
                          5u, "two spins per lane, four candidates");
+  if (quantized_ok)
+    all &= run_tensor_inputs(energy_fn, blas, stream, start, stop, prop,
+                             quantized, quantized_n, quantized_b,
+                             "quantized J and h");
 
   bool ok = all;
   if (grx_failed(grxEventDestroy(stop), "tensor teardown",
@@ -460,11 +578,20 @@ int main(int argc, char** argv) {
   const int64_t max_n = (INT32_MAX - 127) / 127;
   expect(field_guard(max_n), "the largest guarded N is accepted");
   expect(!field_guard(max_n + 1), "one spin past the guard is refused");
+  Inputs scratch;
+  expect(!pack_quantized((int)(max_n + 1), 1, FloatInputs{}, 1.0f, 1.0f,
+                         scratch, nullptr),
+         "the host packer refuses N past the guard");
 
   std::printf("tensor capability guard:\n");
   grxDeviceProp_t guard_prop = prop;
   guard_prop.capabilities = GRX_CAP_KERNEL_LAUNCH | GRX_CAP_TENSOR_CORE;
   guard_prop.analogGemm.gemmIsAnalogEmulated = 0;
+  grxDeviceProp_t no_launch = guard_prop;
+  no_launch.capabilities &= ~GRX_CAP_KERNEL_LAUNCH;
+  expect(tensor_refusal(no_launch, GRXBLAS_TENSOR_INT8) ==
+             TensorRefusal::kNoKernelLaunch,
+         "a device without kernel launch refuses the tensor path");
   expect(tensor_refusal(guard_prop, GRXBLAS_TENSOR_FP16) ==
              TensorRefusal::kNoInt8,
          "a device without int8 refuses the tensor path");
@@ -483,6 +610,30 @@ int main(int argc, char** argv) {
              TensorRefusal::kAnalog,
          "gemmIsAnalogEmulated = -1 refuses the tensor path");
 
+  const float s_J = 0.03125f, s_h = 0.015625f;
+  const int qn = 16, qb = 3;
+  std::printf("quantization:\n");
+  expect(check_quantization_bound(s_J),
+         "J stays within half a step over [-127.5, 127.5] steps");
+  expect(check_quantization_bound(s_h),
+         "h stays within half a step over [-127.5, 127.5] steps");
+  expect(quantize_i8(0.49f * s_J, s_J) == 0 &&
+             quantize_i8(0.51f * s_J, s_J) == 1 &&
+             quantize_i8(-0.49f * s_J, s_J) == 0 &&
+             quantize_i8(-0.51f * s_J, s_J) == -1,
+         "rounding picks the nearest code on both sides of zero");
+  expect(quantize_i8(200.0f * s_J, s_J) == 127 &&
+             quantize_i8(-200.0f * s_J, s_J) == -127,
+         "codes outside the range clamp to [-127, 127]");
+  const FloatInputs qfloat =
+      make_quantized_float_inputs(qn, qb, 7u, s_J, s_h);
+  Inputs qin;
+  bool qbound = false;
+  const bool qpacked =
+      pack_quantized(qn, qb, qfloat, s_J, s_h, qin, &qbound);
+  expect(qpacked && qbound,
+         "the host packer keeps quantized J and h within half a step");
+
   std::printf("SIMT local fields and energies, bitwise against the CPU:\n");
   bool all = true;
   all &= run_simt_case(simt_fn, prop, 1, 1, 1u, "one spin, one candidate");
@@ -493,6 +644,9 @@ int main(int argc, char** argv) {
                        "N past one warp, two candidates");
   all &= run_simt_case(simt_fn, prop, 64, 4, 5u,
                        "two spins per lane, four candidates");
+  if (qpacked && qbound)
+    all &= run_simt_inputs(simt_fn, prop, qin, qn, qb,
+                           "quantized J and h");
 
   std::printf("tensor local fields and energies, bitwise against the CPU:\n");
   grxblasHandle_t blas = nullptr;
@@ -512,7 +666,8 @@ int main(int argc, char** argv) {
       std::printf("  SKIPPED: tensor path refused: %s\n",
                   refusal_text(refusal));
     } else {
-      all &= run_tensor_path(energy_fn, blas, prop);
+      all &= run_tensor_path(energy_fn, blas, prop, qin, qn, qb,
+                             qpacked && qbound);
     }
   }
 
