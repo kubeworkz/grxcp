@@ -80,6 +80,11 @@ fi
 GRXGPU="$(cd "$GRXGPU" && pwd)"
 WORKDIR="${WORKDIR:-$GRXGPU}"
 
+# The toolchain install keeps cmake under TOOLDIR, which is not always on PATH.
+if ! command -v cmake >/dev/null && [[ -x "$TOOLDIR/cmake/bin/cmake" ]]; then
+  export PATH="$TOOLDIR/cmake/bin:$PATH"
+fi
+
 for tool in cmake g++ make python3 git; do
   command -v "$tool" >/dev/null || { echo "error: $tool not found" >&2; exit 1; }
 done
