@@ -57,6 +57,9 @@
 - [Wake-word kit plan](designs/wake_word_kit.md) — **a plan with a measured M1
   and M2 built on the TCU**: the first vertical kit, its two models, benchmark,
   gates and evidence bundle
+- [Batched Ising local-field kernel](designs/ising_local_field_kernel.md) — **a
+  co-design proposal, nothing built**: quantized Ising math and precision, the
+  GRXCP software plan, and the hardware requests placed in grxgpu
 
 ## Libraries
 
