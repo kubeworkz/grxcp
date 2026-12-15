@@ -516,6 +516,11 @@ which reads back the device-config-register writes the mock driver captured:
 that half says the registers hold what they should, this half says the engine
 does what the registers say.
 
+`tests/kernels/ising/` is the SIMT Ising gate: one warp per candidate computes
+`F = J * S` and reduces the doubled energy with native shuffles. The host
+checks every int32 field and int64 energy bit for bit against an exact integer
+CPU reference. It runs on `simx` and `rtlsim` and needs no tensor unit.
+
 `tests/kernels/wmma/` is the tensor gate: one WMMA tile through
 `grx::wmma`, compared **exactly** against a CPU reference. The host asks the
 device for its tile shape rather than assuming one, and cross-checks the warp

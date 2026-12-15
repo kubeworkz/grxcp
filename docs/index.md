@@ -58,8 +58,9 @@
   and M2 built on the TCU**: the first vertical kit, its two models, benchmark,
   gates and evidence bundle
 - [Batched Ising local-field kernel](designs/ising_local_field_kernel.md) — **a
-  co-design proposal, nothing built**: quantized Ising math and precision, the
-  GRXCP software plan, and the hardware requests placed in grxgpu
+  co-design proposal with the SIMT path built**: quantized Ising math and
+  precision, the GRXCP software plan, and the hardware requests placed in
+  grxgpu
 
 ## Libraries
 

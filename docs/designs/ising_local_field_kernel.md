@@ -1,7 +1,9 @@
 # Batched Ising local-field kernel
 
-**Status: a co-design proposal. Nothing here is built.** This note holds the
-GRXCP software plan. The hardware requests are in the grxgpu proposal
+**Status: a co-design proposal. The SIMT path, CPU reference, and bitwise gate
+are built and pass on `simx` and `rtlsim`. The tensor path and the hardware
+requests are not built.** This note holds the GRXCP software plan. The hardware
+requests are in the grxgpu proposal
 `grxgpu/docs/proposals/ising_local_field_hardware.md`.
 
 **Scope.** One kernel for the inner loop of quantum-inspired optimization:
@@ -119,7 +121,8 @@ fallback between the two paths.
    each other. Test the overflow refusal, the half-step quantization bound,
    the missing-INT8 refusal, and the analog-flag refusal. Run on `simx` and
    `rtlsim` and require parity. Report timing with the backend and timing
-   flag; make no wall-clock claim without silicon data.
+   flag; make no wall-clock claim without silicon data. The SIMT gate is in
+   `tests/kernels/ising/` and passes on both backends.
 4. **Boundary.** GRXCP does not patch grxgpu source. The sysroot, TCU/DXA
    validation, and concurrency requests go through the grxgpu proposal.
 
